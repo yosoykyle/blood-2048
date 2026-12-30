@@ -1,0 +1,20 @@
+# Blood build artifacts & caches
+.blood/
+target/
+build/
+
+# Local agent / design skill installs
+.agent/
+.impeccable/
+
+# Environment & project-specific Firebase config (use web/firebase-config.example.json)
+.env*
+.firebaserc
+firebase-applet-config.json
+web/firebase-config.json
+
+# Dependencies & OS/editor junk
+node_modules/
+.DS_Store
+Thumbs.db
+*.log

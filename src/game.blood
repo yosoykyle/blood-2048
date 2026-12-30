@@ -1,0 +1,1600 @@
+namespace blood_2048
+
+const UNDO_CAP: u64 = 16
+const STATUS_PLAYING: i32 = 0
+const STATUS_WON: i32 = 1
+const STATUS_OVER: i32 = 2
+const I32_MAX: i32 = 2147483647
+
+pub struct GameState {
+    pub cells: [i32; 16]
+    pub score: i32
+    pub best: i32
+    pub moves: i32
+    pub status: i32
+    pub keep_playing: bool
+    pub last_spawn: i32
+    pub merged_mask: i32
+    pub rng: u64
+    pub undo_cells: [i32; 256]
+    pub undo_score: [i32; 16]
+    pub undo_moves: [i32; 16]
+    pub undo_status: [i32; 16]
+    pub undo_rng: [u64; 16]
+    pub undo_keep: [bool; 16]
+    pub undo_head: u64
+    pub undo_count: u64
+}
+
+@overflow(wrap)
+priv fn mix_seed(seed: i32) -> u64 {
+    let z: u64 = seed.to_u64() + 0x9e37_79b9_7f4a_7c15
+    let z1: u64 = (z ^ (z >> 30)) * 0xbf58_476d_1ce4_e5b9
+    let z2: u64 = (z1 ^ (z1 >> 27)) * 0x94d0_49bb_1331_11eb
+    let out: u64 = z2 ^ (z2 >> 31)
+    if out == 0 { 0x2545_f491_4f6c_dd1d } else { out }
+}
+
+@overflow(wrap)
+priv fn next_rng(mut s: GameState) -> u64 {
+    let x: u64 = s.rng
+    if x == 0 {
+        x = 0x2545_f491_4f6c_dd1d
+    }
+    x = x ^ (x >> 12)
+    x = x ^ (x << 25)
+    x = x ^ (x >> 27)
+    s.rng = x
+    x * 0x2545_f491_4f6c_dd1d
+}
+
+priv fn make_empty_state(seed: i32, best: i32) -> GameState {
+    GameState {
+        cells: [0; 16],
+        score: 0,
+        best: best,
+        moves: 0,
+        status: STATUS_PLAYING,
+        keep_playing: false,
+        last_spawn: -1,
+        merged_mask: 0,
+        rng: mix_seed(seed),
+        undo_cells: [0; 256],
+        undo_score: [0; 16],
+        undo_moves: [0; 16],
+        undo_status: [0; 16],
+        undo_rng: [0; 16],
+        undo_keep: [false; 16],
+        undo_head: 0,
+        undo_count: 0,
+    }
+}
+
+priv fn spawn_tile(mut s: GameState) -> i32 {
+    let empties: [u64; 16] = [0; 16]
+    let count: u64 = 0
+    for i in 0..16u64 {
+        if s.cells[i] == 0 {
+            empties[count] = i
+            count += 1
+        }
+    }
+    if count == 0 {
+        return -1
+    }
+    let r1: u64 = next_rng(mut s)
+    let pick: u64 = empties[r1 % count]
+    let r2: u64 = next_rng(mut s)
+    let val: i32 = if (r2 % 10) == 0 { 4 } else { 2 }
+    s.cells[pick] = val
+    pick.to_i32()
+}
+
+priv fn init_board(mut s: GameState, seed: i32) {
+    let preserved_best: i32 = s.best
+    s.cells = [0; 16]
+    s.score = 0
+    s.best = preserved_best
+    s.moves = 0
+    s.status = STATUS_PLAYING
+    s.keep_playing = false
+    s.last_spawn = -1
+    s.merged_mask = 0
+    s.rng = mix_seed(seed)
+    s.undo_head = 0
+    s.undo_count = 0
+    let _ = spawn_tile(mut s)
+    let last: i32 = spawn_tile(mut s)
+    s.last_spawn = last
+}
+
+priv fn has_moves(s: GameState) -> bool {
+    for r in 0..4u64 {
+        for c in 0..4u64 {
+            let idx: u64 = r * 4 + c
+            let v: i32 = s.cells[idx]
+            if v == 0 {
+                return true
+            }
+            if c < 3 && s.cells[idx + 1] == v {
+                return true
+            }
+            if r < 3 && s.cells[idx + 4] == v {
+                return true
+            }
+        }
+    }
+    false
+}
+
+priv fn has_won_tile(s: GameState) -> bool {
+    for i in 0..16u64 {
+        if s.cells[i] >= 2048 {
+            return true
+        }
+    }
+    false
+}
+
+priv fn update_status(mut s: GameState) {
+    if !s.keep_playing && has_won_tile(s) {
+        s.status = STATUS_WON
+    } else if !has_moves(s) {
+        s.status = STATUS_OVER
+    } else {
+        s.status = STATUS_PLAYING
+    }
+}
+
+priv fn line_indices(dir: i32, line: u64) -> [u64; 4] {
+    if dir == 0 {
+        // up: top to bottom along column `line`
+        [line, line + 4, line + 8, line + 12]
+    } else if dir == 1 {
+        // right: right to left along row `line`
+        let base: u64 = line * 4
+        [base + 3, base + 2, base + 1, base]
+    } else if dir == 2 {
+        // down: bottom to top along column `line`
+        [line + 12, line + 8, line + 4, line]
+    } else {
+        // left: left to right along row `line`
+        let base: u64 = line * 4
+        [base, base + 1, base + 2, base + 3]
+    }
+}
+
+priv fn cell_to_line_k(dir: i32, src_idx: u64) -> (u64, u64) {
+    let row: u64 = src_idx / 4
+    let col: u64 = src_idx % 4
+    if dir == 0 {
+        (col, row)
+    } else if dir == 1 {
+        (row, 3 - col)
+    } else if dir == 2 {
+        (col, 3 - row)
+    } else {
+        (row, col)
+    }
+}
+
+@derive(Copy)
+priv struct LineSlide {
+    out: [i32; 4]
+    merged_pos: [bool; 4]
+    dest_cell: [i32; 4]
+    merged_val: [i32; 4]
+    changed: bool
+    gained: i32
+}
+
+/// Computes the exact slide+merge mapping for a single line from a cell array without mutating state.
+/// Shared by `slide_board`, `preview_*` queries, and `game_hint` AI lookahead so they cannot diverge.
+priv fn compute_line_slide_cells(cells: [i32; 16], dir: i32, line: u64) -> LineSlide {
+    let idxs: [u64; 4] = line_indices(dir, line)
+    let comp_val: [i32; 4] = [0; 4]
+    let comp_k: [u64; 4] = [0; 4]
+    let len: u64 = 0
+    for k in 0..4u64 {
+        let v: i32 = cells[idxs[k]]
+        if v != 0 {
+            comp_val[len] = v
+            comp_k[len] = k
+            len += 1
+        }
+    }
+
+    let out: [i32; 4] = [0; 4]
+    let merged_pos: [bool; 4] = [false; 4]
+    let dest_cell: [i32; 4] = [-1; 4]
+    let merged_val: [i32; 4] = [0; 4]
+    let gained: i32 = 0
+    let read: u64 = 0
+    let write: u64 = 0
+    while read < len {
+        let target: i32 = idxs[write].to_i32()
+        let k0: u64 = comp_k[read]
+        if read + 1 < len && comp_val[read] == comp_val[read + 1] {
+            let mv: i32 = comp_val[read] * 2
+            let k1: u64 = comp_k[read + 1]
+            out[write] = mv
+            merged_pos[write] = true
+            dest_cell[k0] = target
+            dest_cell[k1] = target
+            merged_val[k0] = mv
+            merged_val[k1] = mv
+            gained += mv
+            read += 2
+        } else {
+            out[write] = comp_val[read]
+            dest_cell[k0] = target
+            read += 1
+        }
+        write += 1
+    }
+
+    let changed: bool = false
+    for k in 0..4u64 {
+        if cells[idxs[k]] != out[k] {
+            changed = true
+        }
+    }
+
+    LineSlide {
+        out: out,
+        merged_pos: merged_pos,
+        dest_cell: dest_cell,
+        merged_val: merged_val,
+        changed: changed,
+        gained: gained,
+    }
+}
+
+priv fn compute_line_slide(s: GameState, dir: i32, line: u64) -> LineSlide {
+    compute_line_slide_cells(s.cells, dir, line)
+}
+
+priv fn preview_changed(s: GameState, dir: i32) -> i32 {
+    if dir < 0 || dir > 3 || s.status != STATUS_PLAYING {
+        return 0
+    }
+    for line in 0..4u64 {
+        let ls = compute_line_slide(s, dir, line)
+        if ls.changed {
+            return 1
+        }
+    }
+    0
+}
+
+priv fn preview_dest(s: GameState, dir: i32, src_idx: i32) -> i32 {
+    if dir < 0 || dir > 3 || s.status != STATUS_PLAYING || src_idx < 0 || src_idx >= 16 {
+        return -1
+    }
+    let idx: u64 = src_idx.to_u64()
+    if s.cells[idx] == 0 {
+        return -1
+    }
+    let (line, k) = cell_to_line_k(dir, idx)
+    let ls = compute_line_slide(s, dir, line)
+    ls.dest_cell[k]
+}
+
+priv fn preview_merge(s: GameState, dir: i32, src_idx: i32) -> i32 {
+    if dir < 0 || dir > 3 || s.status != STATUS_PLAYING || src_idx < 0 || src_idx >= 16 {
+        return 0
+    }
+    let idx: u64 = src_idx.to_u64()
+    if s.cells[idx] == 0 {
+        return 0
+    }
+    let (line, k) = cell_to_line_k(dir, idx)
+    let ls = compute_line_slide(s, dir, line)
+    ls.merged_val[k]
+}
+
+/// Applies a pure slide+merge move without spawning a new tile.
+/// Returns (changed, gained_score, merged_mask).
+priv fn slide_board(mut s: GameState, dir: i32) -> (bool, i32, i32) {
+    let changed: bool = false
+    let total_gained: i32 = 0
+    let mask: i32 = 0
+
+    for line in 0..4u64 {
+        let idxs: [u64; 4] = line_indices(dir, line)
+        let ls = compute_line_slide(s, dir, line)
+        if ls.changed {
+            changed = true
+        }
+        total_gained += ls.gained
+        for k in 0..4u64 {
+            let cell_idx: u64 = idxs[k]
+            s.cells[cell_idx] = ls.out[k]
+            if ls.merged_pos[k] {
+                let bit: i32 = 1 << cell_idx.to_i32()
+                mask = mask | bit
+            }
+        }
+    }
+
+    (changed, total_gained, mask)
+}
+
+priv fn saturating_add_i32(a: i32, b: i32) -> i32 {
+    let sum: i64 = a.to_i64() + b.to_i64()
+    if sum > I32_MAX.to_i64() {
+        I32_MAX
+    } else if sum < 0 {
+        0
+    } else {
+        sum.to_i32()
+    }
+}
+
+priv fn apply_move(mut s: GameState, dir: i32) -> i32 {
+    if dir < 0 || dir > 3 {
+        return 0
+    }
+    if s.status != STATUS_PLAYING {
+        return 0
+    }
+
+    // Snapshot before modifying so we only push to undo ring if board changes.
+    let prev_cells: [i32; 16] = s.cells
+    let prev_score: i32 = s.score
+    let prev_moves: i32 = s.moves
+    let prev_status: i32 = s.status
+    let prev_rng: u64 = s.rng
+    let prev_keep: bool = s.keep_playing
+
+    let (changed, gained, mask) = slide_board(mut s, dir)
+    if !changed {
+        return 0
+    }
+
+    let slot: u64 = s.undo_head
+    let base: u64 = slot * 16
+    for i in 0..16u64 {
+        s.undo_cells[base + i] = prev_cells[i]
+    }
+    s.undo_score[slot] = prev_score
+    s.undo_moves[slot] = prev_moves
+    s.undo_status[slot] = prev_status
+    s.undo_rng[slot] = prev_rng
+    s.undo_keep[slot] = prev_keep
+    s.undo_head = (slot + 1) % UNDO_CAP
+    if s.undo_count < UNDO_CAP {
+        s.undo_count += 1
+    }
+
+    s.score = saturating_add_i32(s.score, gained)
+    if s.score > s.best {
+        s.best = s.score
+    }
+    s.moves = saturating_add_i32(s.moves, 1)
+    s.merged_mask = mask
+    s.last_spawn = spawn_tile(mut s)
+    update_status(mut s)
+    1
+}
+
+priv fn apply_undo(mut s: GameState) -> i32 {
+    if s.undo_count == 0 {
+        return 0
+    }
+    s.undo_count -= 1
+    let slot: u64 = (s.undo_head + UNDO_CAP - 1) % UNDO_CAP
+    s.undo_head = slot
+    let base: u64 = slot * 16
+    for i in 0..16u64 {
+        s.cells[i] = s.undo_cells[base + i]
+    }
+    s.score = s.undo_score[slot]
+    s.moves = s.undo_moves[slot]
+    s.status = s.undo_status[slot]
+    s.rng = s.undo_rng[slot]
+    s.keep_playing = s.undo_keep[slot]
+    s.last_spawn = -1
+    s.merged_mask = 0
+    1
+}
+
+priv fn max_tile_cells(cells: [i32; 16]) -> i32 {
+    let best: i32 = 0
+    for i in 0..16u64 {
+        let v: i32 = cells[i]
+        if v > best {
+            best = v
+        }
+    }
+    best
+}
+
+priv fn max_tile(s: GameState) -> i32 {
+    max_tile_cells(s.cells)
+}
+
+/// Pure stack-only slide simulation sharing `compute_line_slide_cells`.
+priv fn sim_slide(cells: [i32; 16], dir: i32) -> ([i32; 16], bool, i32) {
+    let out_cells: [i32; 16] = cells
+    let changed: bool = false
+    let total_gained: i32 = 0
+    for line in 0..4u64 {
+        let idxs: [u64; 4] = line_indices(dir, line)
+        let ls = compute_line_slide_cells(cells, dir, line)
+        if ls.changed {
+            changed = true
+        }
+        total_gained += ls.gained
+        for k in 0..4u64 {
+            out_cells[idxs[k]] = ls.out[k]
+        }
+    }
+    (out_cells, changed, total_gained)
+}
+
+priv fn tile_rank(v: i32) -> i64 {
+    if v <= 0 {
+        return 0
+    }
+    let r: i64 = 0
+    let x: i32 = v
+    while x > 1 {
+        x = x >> 1
+        r += 1
+    }
+    r
+}
+
+priv fn rank_pow4(r: i64) -> i64 {
+    let c: i64 = if r > 16 { 16 } else { r }
+    let sq: i64 = c * c
+    sq * sq
+}
+
+priv fn rank_pow35(r: i64) -> i64 {
+    let lut: [i64; 17] = [
+        0, 1, 11, 47, 128, 279, 529, 907, 1448, 2187,
+        3162, 4422, 5985, 7909, 10220, 13004, 16384,
+    ]
+    let c: u64 = if r < 0 {
+        0
+    } else if r > 16 {
+        16
+    } else {
+        r.to_u64()
+    }
+    lut[c]
+}
+
+/// Evaluates a single row or column of 4 tile ranks using scale-invariant
+/// empty-space, merge-run, smoothness, monotonicity, and clutter heuristics.
+priv fn eval_line(r0: i64, r1: i64, r2: i64, r3: i64) -> i64 {
+    let rs: [i64; 4] = [r0, r1, r2, r3]
+    let empties: i64 = 0
+    let merges: i64 = 0
+    let prev: i64 = 0
+    let counter: i64 = 0
+    let sum_pen: i64 = 0
+
+    for i in 0..4u64 {
+        let r: i64 = rs[i]
+        sum_pen += rank_pow35(r)
+        if r == 0 {
+            empties += 1
+        } else {
+            if prev == r {
+                counter += 1
+            } else if counter > 0 {
+                merges += 1 + counter
+                counter = 0
+            }
+            prev = r
+        }
+    }
+    if counter > 0 {
+        merges += 1 + counter
+    }
+
+    let mono_left: i64 = 0
+    let mono_right: i64 = 0
+    let smooth_pen: i64 = 0
+    for i in 0..3u64 {
+        let a: i64 = rs[i]
+        let b: i64 = rs[i + 1]
+        let p0: i64 = rank_pow4(a)
+        let p1: i64 = rank_pow4(b)
+        if a > b {
+            mono_left += p0 - p1
+        } else if b > a {
+            mono_right += p1 - p0
+        }
+        if a > 0 && b > 0 {
+            let diff: i64 = if a > b { a - b } else { b - a }
+            smooth_pen += diff * diff
+        }
+    }
+    let mono_pen: i64 = if mono_left < mono_right { mono_left } else { mono_right }
+
+    empties * 340 + merges * 700 - mono_pen * 47 - sum_pen * 11 - smooth_pen * 28
+}
+
+/// Evaluates a board position using line heuristics + corner anchor bonus.
+/// Pure integer math (`i64`) so WASM has zero float/libm imports and no overflow risk.
+priv fn eval_board(cells: [i32; 16]) -> i64 {
+    let ranks: [i64; 16] = [0; 16]
+    let max_r: i64 = 0
+    let empties: i64 = 0
+    for i in 0..16u64 {
+        let v: i32 = cells[i]
+        if v == 0 {
+            empties += 1
+        } else {
+            let r: i64 = tile_rank(v)
+            ranks[i] = r
+            if r > max_r {
+                max_r = r
+            }
+        }
+    }
+
+    let score: i64 = 200000
+    for r in 0..4u64 {
+        let base: u64 = r * 4
+        score += eval_line(ranks[base], ranks[base + 1], ranks[base + 2], ranks[base + 3])
+    }
+    for c in 0..4u64 {
+        score += eval_line(ranks[c], ranks[c + 4], ranks[c + 8], ranks[c + 12])
+    }
+
+    // Prefer keeping the largest tile anchored in a corner (works for any player corner).
+    if max_r > 0 && (ranks[0] == max_r || ranks[3] == max_r || ranks[12] == max_r || ranks[15] == max_r) {
+        score += max_r * 600
+    }
+
+    if empties == 0 {
+        score -= 2000
+    }
+    score
+}
+
+priv fn best_reply_score(cells: [i32; 16]) -> i64 {
+    let best: i64 = -1_000_000_000
+    let found: bool = false
+    for dir in 0..4i32 {
+        let (next, changed, gained) = sim_slide(cells, dir)
+        if changed {
+            let val: i64 = eval_board(next) + tile_rank(gained) * 180
+            if !found || val > best {
+                best = val
+                found = true
+            }
+        }
+    }
+    if !found {
+        return -100_000
+    }
+    best
+}
+
+/// Fast 2-ply expectimax lookahead returning the best legal direction `0..3`
+/// or `-1` if `status != STATUS_PLAYING` or no move changes the board.
+/// Never mutates `GameState`.
+priv fn compute_hint(s: GameState) -> i32 {
+    if s.status != STATUS_PLAYING {
+        return -1
+    }
+
+    let best_dir: i32 = -1
+    let best_score: i64 = -9_000_000_000_000
+
+    for dir in 0..4i32 {
+        let (after, changed, gained) = sim_slide(s.cells, dir)
+        if !changed {
+            continue
+        }
+
+        let empties: [u64; 16] = [0; 16]
+        let ec: u64 = 0
+        for i in 0..16u64 {
+            if after[i] == 0 {
+                empties[ec] = i
+                ec += 1
+            }
+        }
+
+        let imm_bonus: i64 = eval_board(after) + tile_rank(gained) * 500 + gained.to_i64()
+        let move_score: i64 = imm_bonus
+
+        if ec == 0 {
+            move_score += -100_000
+        } else {
+            let total_weighted: i64 = 0
+            let total_weight: i64 = 0
+            let worst_reply: i64 = 9_000_000_000_000
+
+            // On tight boards (<= 4 empties) evaluate both 2 (90%) and 4 (10%) spawns.
+            let check_four: bool = ec <= 4
+            for k in 0..ec {
+                let pos: u64 = empties[k]
+                after[pos] = 2
+                let r2: i64 = best_reply_score(after)
+                if r2 < worst_reply {
+                    worst_reply = r2
+                }
+                if check_four {
+                    total_weighted += r2 * 9
+                    total_weight += 9
+                    after[pos] = 4
+                    let r4: i64 = best_reply_score(after)
+                    if r4 < worst_reply {
+                        worst_reply = r4
+                    }
+                    total_weighted += r4
+                    total_weight += 1
+                } else {
+                    total_weighted += r2
+                    total_weight += 1
+                }
+                after[pos] = 0
+            }
+
+            let avg_reply: i64 = total_weighted / total_weight
+            // Blend expected reply value with a mild worst-case safety term + immediate gain.
+            move_score = (avg_reply * 8 + worst_reply * 2) / 10
+                + tile_rank(gained) * 600
+                + gained.to_i64()
+                + imm_bonus / 16
+        }
+
+        if best_dir == -1 || move_score > best_score {
+            best_score = move_score
+            best_dir = dir
+        }
+    }
+
+    best_dir
+}
+
+priv fn apply_continue(mut s: GameState) {
+    s.keep_playing = true
+    if s.status == STATUS_WON {
+        if has_moves(s) {
+            s.status = STATUS_PLAYING
+        } else {
+            s.status = STATUS_OVER
+        }
+    }
+}
+
+// ── WASM Exports (std.hot opaque u64 handle ABI) ──────────────────────────────
+
+@export("game_new")
+pub fn game_new(seed: i32) -> u64 {
+    let s = make_empty_state(seed, 0)
+    init_board(mut s, seed)
+    std.hot.box_new(move s)
+}
+
+@export("game_drop")
+pub fn game_drop(h: u64) {
+    std.hot.box_drop<GameState>(h)
+}
+
+@export("game_reset")
+pub fn game_reset(h: u64, seed: i32) {
+    let _ = std.hot.with_box_mut<GameState, i32>(h) { mut s =>
+        init_board(mut s, seed)
+        0
+    }
+}
+
+@export("game_move")
+pub fn game_move(h: u64, dir: i32) -> i32 {
+    std.hot.with_box_mut<GameState, i32>(h) { mut s =>
+        apply_move(mut s, dir)
+    }
+}
+
+@export("game_undo")
+pub fn game_undo(h: u64) -> i32 {
+    std.hot.with_box_mut<GameState, i32>(h) { mut s =>
+        apply_undo(mut s)
+    }
+}
+
+@export("game_cell")
+pub fn game_cell(h: u64, idx: i32) -> i32 {
+    if idx < 0 || idx >= 16 {
+        return 0
+    }
+    std.hot.with_box<GameState, i32>(h) { s =>
+        s.cells[idx.to_u64()]
+    }
+}
+
+@export("game_score")
+pub fn game_score(h: u64) -> i32 {
+    std.hot.with_box<GameState, i32>(h) { s => s.score }
+}
+
+@export("game_best")
+pub fn game_best(h: u64) -> i32 {
+    std.hot.with_box<GameState, i32>(h) { s => s.best }
+}
+
+@export("game_set_best")
+pub fn game_set_best(h: u64, best: i32) {
+    let _ = std.hot.with_box_mut<GameState, i32>(h) { mut s =>
+        if best > s.best {
+            s.best = best
+        }
+        s.best
+    }
+}
+
+@export("game_status")
+pub fn game_status(h: u64) -> i32 {
+    std.hot.with_box<GameState, i32>(h) { s => s.status }
+}
+
+@export("game_continue")
+pub fn game_continue(h: u64) {
+    let _ = std.hot.with_box_mut<GameState, i32>(h) { mut s =>
+        apply_continue(mut s)
+        s.status
+    }
+}
+
+@export("game_can_undo")
+pub fn game_can_undo(h: u64) -> i32 {
+    std.hot.with_box<GameState, i32>(h) { s =>
+        if s.undo_count > 0 { 1 } else { 0 }
+    }
+}
+
+@export("game_last_spawn")
+pub fn game_last_spawn(h: u64) -> i32 {
+    std.hot.with_box<GameState, i32>(h) { s => s.last_spawn }
+}
+
+@export("game_merged_mask")
+pub fn game_merged_mask(h: u64) -> i32 {
+    std.hot.with_box<GameState, i32>(h) { s => s.merged_mask }
+}
+
+@export("game_preview_changed")
+pub fn game_preview_changed(h: u64, dir: i32) -> i32 {
+    std.hot.with_box<GameState, i32>(h) { s =>
+        preview_changed(s, dir)
+    }
+}
+
+@export("game_preview_dest")
+pub fn game_preview_dest(h: u64, dir: i32, src_idx: i32) -> i32 {
+    std.hot.with_box<GameState, i32>(h) { s =>
+        preview_dest(s, dir, src_idx)
+    }
+}
+
+@export("game_preview_merge")
+pub fn game_preview_merge(h: u64, dir: i32, src_idx: i32) -> i32 {
+    std.hot.with_box<GameState, i32>(h) { s =>
+        preview_merge(s, dir, src_idx)
+    }
+}
+
+@export("game_moves")
+pub fn game_moves(h: u64) -> i32 {
+    std.hot.with_box<GameState, i32>(h) { s => s.moves }
+}
+
+@export("game_max_tile")
+pub fn game_max_tile(h: u64) -> i32 {
+    std.hot.with_box<GameState, i32>(h) { s => max_tile(s) }
+}
+
+@export("game_hint")
+pub fn game_hint(h: u64) -> i32 {
+    std.hot.with_box<GameState, i32>(h) { s => compute_hint(s) }
+}
+
+@export("game_root")
+pub fn game_root(flag: i32) -> i32 {
+    if flag == 0x2048 {
+        let h = game_new(42)
+        let _ = game_preview_changed(h, 0)
+        let _ = game_preview_dest(h, 0, 0)
+        let _ = game_preview_merge(h, 0, 0)
+        let _ = game_moves(h)
+        let _ = game_max_tile(h)
+        let _ = game_hint(h)
+        let _ = game_move(h, 0)
+        let _ = game_undo(h)
+        let _ = game_cell(h, 0)
+        let _ = game_score(h)
+        let _ = game_best(h)
+        game_set_best(h, 100)
+        let _ = game_status(h)
+        game_continue(h)
+        let _ = game_can_undo(h)
+        let _ = game_last_spawn(h)
+        let _ = game_merged_mask(h)
+        game_reset(h, 99)
+        game_drop(h)
+    }
+    2048
+}
+
+// ── Tests ─────────────────────────────────────────────────────────────────────
+
+priv fn sum_cells(s: GameState) -> i32 {
+    let total: i32 = 0
+    for i in 0..16u64 {
+        total += s.cells[i]
+    }
+    total
+}
+
+priv fn check_cell_valid(v: i32) -> bool {
+    if v == 0 {
+        return true
+    }
+    v >= 2 && (v & (v - 1)) == 0
+}
+
+test "game_new spawns two valid tiles and resets cleanly" {
+    let h = game_new(12345)
+    let count: i32 = 0
+    let last = game_last_spawn(h)
+    assert last >= 0 && last < 16
+    assert game_cell(h, last) == 2 || game_cell(h, last) == 4
+    for i in 0..16i32 {
+        let v = game_cell(h, i)
+        assert check_cell_valid(v)
+        if v != 0 {
+            count += 1
+        }
+    }
+    assert count == 2
+    assert game_score(h) == 0
+    assert game_best(h) == 0
+    assert game_status(h) == STATUS_PLAYING
+    assert game_can_undo(h) == 0
+    assert game_merged_mask(h) == 0
+
+    // Best persists across reset
+    game_set_best(h, 512)
+    assert game_best(h) == 512
+    game_set_best(h, 128)
+    assert game_best(h) == 512
+    game_reset(h, 999)
+    assert game_best(h) == 512
+    assert game_score(h) == 0
+    assert game_can_undo(h) == 0
+    assert game_status(h) == STATUS_PLAYING
+    assert game_cell(h, -1) == 0
+    assert game_cell(h, 16) == 0
+    game_drop(h)
+}
+
+test "double merge prevention left and right" {
+    let s = make_empty_state(1, 0)
+    // Row 0: [2, 2, 2, 2] -> left: [4, 4, 0, 0]
+    // Row 1: [2, 2, 4, 0] -> left: [4, 4, 0, 0]
+    s.cells = [
+        2, 2, 2, 2,
+        2, 2, 4, 0,
+        0, 0, 0, 0,
+        0, 0, 0, 0,
+    ]
+    let (changed, gained, mask) = slide_board(mut s, 3)
+    assert changed
+    assert gained == 12
+    assert s.cells[0] == 4 && s.cells[1] == 4 && s.cells[2] == 0 && s.cells[3] == 0
+    assert s.cells[4] == 4 && s.cells[5] == 4 && s.cells[6] == 0 && s.cells[7] == 0
+    // Merged cells: row 0 cols 0,1 (bits 0,1) + row 1 col 0 (bit 4)
+    assert mask == ((1 << 0) | (1 << 1) | (1 << 4))
+
+    // Slide right on [4, 4, 0, 0] -> [0, 0, 4, 4]? Wait: [4, 4] merges to [0, 0, 0, 8]!
+    let (changed2, gained2, mask2) = slide_board(mut s, 1)
+    assert changed2
+    assert gained2 == 16
+    assert s.cells[0] == 0 && s.cells[1] == 0 && s.cells[2] == 0 && s.cells[3] == 8
+    assert s.cells[4] == 0 && s.cells[5] == 0 && s.cells[6] == 0 && s.cells[7] == 8
+    assert mask2 == ((1 << 3) | (1 << 7))
+}
+
+test "slide up and down with merged_mask" {
+    let s = make_empty_state(7, 0)
+    // Col 0: [2, 0, 2, 4] -> up: [4, 4, 0, 0]
+    // Col 3: [2, 2, 2, 2] -> up: [4, 4, 0, 0]
+    s.cells = [
+        2, 0, 0, 2,
+        0, 0, 0, 2,
+        2, 0, 0, 2,
+        4, 0, 0, 2,
+    ]
+    let (changed, gained, mask) = slide_board(mut s, 0)
+    assert changed
+    assert gained == 12
+    assert s.cells[0] == 4 && s.cells[4] == 4 && s.cells[8] == 0 && s.cells[12] == 0
+    assert s.cells[3] == 4 && s.cells[7] == 4 && s.cells[11] == 0 && s.cells[15] == 0
+    assert mask == ((1 << 0) | (1 << 3) | (1 << 7))
+
+    // Slide down: col 0 [4,4,0,0] -> [0,0,0,8], col 3 [4,4,0,0] -> [0,0,0,8]
+    let (changed2, gained2, mask2) = slide_board(mut s, 2)
+    assert changed2
+    assert gained2 == 16
+    assert s.cells[12] == 8 && s.cells[15] == 8
+    assert s.cells[0] == 0 && s.cells[4] == 0 && s.cells[8] == 0
+    assert s.cells[3] == 0 && s.cells[7] == 0 && s.cells[11] == 0
+    assert mask2 == ((1 << 12) | (1 << 15))
+}
+
+test "no-op move returns 0 and preserves undo state" {
+    let s = make_empty_state(11, 0)
+    s.cells = [
+        2, 4, 0, 0,
+        8, 16, 0, 0,
+        0, 0, 0, 0,
+        0, 0, 0, 0,
+    ]
+    // Left move is a no-op
+    assert apply_move(mut s, 3) == 0
+    assert s.undo_count == 0
+    assert s.score == 0
+    assert s.last_spawn == -1
+    assert s.merged_mask == 0
+
+    // Up move is also a no-op
+    assert apply_move(mut s, 0) == 0
+    assert s.undo_count == 0
+
+    // Invalid dir is a no-op
+    assert apply_move(mut s, 9) == 0
+    assert apply_move(mut s, -1) == 0
+}
+
+test "undo restores exact state across multiple steps" {
+    let s = make_empty_state(2026, 0)
+    s.cells = [
+        2, 2, 0, 0,
+        4, 0, 0, 0,
+        0, 0, 0, 0,
+        0, 0, 0, 0,
+    ]
+    let snap0 = s.cells
+    assert apply_move(mut s, 3) == 1
+    assert s.score == 4
+    assert s.best == 4
+    assert s.merged_mask == (1 << 0)
+    assert s.last_spawn >= 0 && s.last_spawn < 16
+    assert s.undo_count == 1
+    let snap1 = s.cells
+    let score1 = s.score
+
+    assert apply_move(mut s, 1) == 1
+    assert s.undo_count == 2
+
+    assert apply_undo(mut s) == 1
+    assert s.cells == snap1
+    assert s.score == score1
+    assert s.last_spawn == -1
+    assert s.merged_mask == 0
+    assert s.undo_count == 1
+
+    assert apply_undo(mut s) == 1
+    assert s.cells == snap0
+    assert s.score == 0
+    assert s.best == 4
+    assert s.undo_count == 0
+
+    // Extra undo returns 0
+    assert apply_undo(mut s) == 0
+}
+
+test "win detection and game_continue" {
+    let s = make_empty_state(55, 0)
+    s.cells = [
+        1024, 1024, 0, 0,
+        0, 0, 0, 0,
+        0, 0, 0, 0,
+        0, 0, 0, 0,
+    ]
+    assert apply_move(mut s, 3) == 1
+    assert s.cells[0] == 2048
+    assert s.score == 2048
+    assert s.best == 2048
+    assert s.status == STATUS_WON
+    assert s.merged_mask == 1
+
+    // Moves are blocked while on won state
+    assert apply_move(mut s, 1) == 0
+
+    // Continue unlocks play
+    apply_continue(mut s)
+    assert s.status == STATUS_PLAYING
+    assert s.keep_playing
+    assert apply_move(mut s, 1) == 1
+    assert s.status == STATUS_PLAYING
+}
+
+test "game over detection on full board with no merges" {
+    let s = make_empty_state(77, 0)
+    // One move left: [2, 2] in row 3 cols 2,3 merges, then spawned tile fills board
+    // Use direct full board check first:
+    s.cells = [
+        2, 4, 2, 4,
+        4, 2, 4, 2,
+        2, 4, 2, 4,
+        4, 2, 4, 2,
+    ]
+    assert !has_moves(s)
+    update_status(mut s)
+    assert s.status == STATUS_OVER
+    assert apply_move(mut s, 0) == 0
+    assert apply_move(mut s, 1) == 0
+    assert apply_move(mut s, 2) == 0
+    assert apply_move(mut s, 3) == 0
+
+    // Board that becomes game over right after a merge + spawn
+    let s2 = make_empty_state(77, 0)
+    s2.cells = [
+        2, 4, 8, 16,
+        32, 64, 128, 256,
+        512, 1024, 2, 4,
+        8, 16, 32, 32,
+    ]
+    assert has_moves(s2)
+    assert apply_move(mut s2, 1) == 1
+    assert s2.status == STATUS_OVER
+    assert s2.score == 64
+    // Undo recovers from game over
+    assert apply_undo(mut s2) == 1
+    assert s2.status == STATUS_PLAYING
+}
+
+test "game_continue on full board after 2048 transitions to over" {
+    let s = make_empty_state(88, 0)
+    s.cells = [
+        1024, 1024, 4, 8,
+        16, 32, 64, 128,
+        256, 512, 4, 8,
+        16, 32, 64, 128,
+    ]
+    assert apply_move(mut s, 3) == 1
+    assert s.cells[0] == 2048
+    assert s.status == STATUS_WON
+    // Spawn fills the single empty cell; check transition if no moves remain
+    if !has_moves(s) {
+        apply_continue(mut s)
+        assert s.status == STATUS_OVER
+    } else {
+        apply_continue(mut s)
+        assert s.status == STATUS_PLAYING
+    }
+}
+
+test "property: random moves preserve tile invariants and score monotonicity" (seed: u64, mut random: std.Tape) {
+    let s = make_empty_state(seed.to_i32(), 0)
+    init_board(mut s, seed.to_i32())
+    let init_sum: i32 = sum_cells(s)
+    assert init_sum == 4 || init_sum == 6 || init_sum == 8
+    assert s.score == 0 && s.best == 0 && s.status == STATUS_PLAYING
+    let prev_best: i32 = 0
+    for _ in 0..20 {
+        if s.status != STATUS_PLAYING {
+            break
+        }
+        let dir: i32 = random.pick(4).to_i32()
+        let before_score: i32 = s.score
+        let before_sum: i32 = sum_cells(s)
+        let moved: i32 = apply_move(mut s, dir)
+        assert moved == 0 || moved == 1
+        assert s.score >= before_score
+        assert s.best >= prev_best
+        assert s.best >= s.score
+        prev_best = s.best
+        if moved == 1 {
+            // Spawned tile adds 2 or 4 to total board sum
+            let after_sum: i32 = sum_cells(s)
+            assert after_sum == before_sum + 2 || after_sum == before_sum + 4
+            assert s.last_spawn >= 0 && s.last_spawn < 16
+            let spawned: i32 = s.cells[s.last_spawn.to_u64()]
+            assert spawned == 2 || spawned == 4
+            for i in 0..16u64 {
+                assert check_cell_valid(s.cells[i])
+            }
+        }
+    }
+}
+
+test "cell_to_line_k is exact inverse of line_indices" {
+    for dir in 0..4i32 {
+        for idx in 0..16u64 {
+            let (line, k) = cell_to_line_k(dir, idx)
+            let idxs = line_indices(dir, line)
+            assert idxs[k] == idx
+        }
+    }
+}
+
+test "preview double-merge edge cases left and right" {
+    let s = make_empty_state(101, 0)
+    // Row 0: [2, 2, 2, 2]
+    // Row 1: [2, 2, 4, 0]
+    // Row 2: [4, 2, 2, 0]
+    // Row 3: [2, 0, 2, 4]
+    s.cells = [
+        2, 2, 2, 2,
+        2, 2, 4, 0,
+        4, 2, 2, 0,
+        2, 0, 2, 4,
+    ]
+    assert preview_changed(s, 3) == 1
+    assert preview_changed(s, 1) == 1
+
+    // Left (dir 3)
+    // Row 0: [2,2,2,2] -> 0->0(4), 1->0(4), 2->1(4), 3->1(4)
+    assert preview_dest(s, 3, 0) == 0 && preview_merge(s, 3, 0) == 4
+    assert preview_dest(s, 3, 1) == 0 && preview_merge(s, 3, 1) == 4
+    assert preview_dest(s, 3, 2) == 1 && preview_merge(s, 3, 2) == 4
+    assert preview_dest(s, 3, 3) == 1 && preview_merge(s, 3, 3) == 4
+    // Row 1: [2,2,4,0] -> 4->4(4), 5->4(4), 6->5(0), 7->-1(0)
+    assert preview_dest(s, 3, 4) == 4 && preview_merge(s, 3, 4) == 4
+    assert preview_dest(s, 3, 5) == 4 && preview_merge(s, 3, 5) == 4
+    assert preview_dest(s, 3, 6) == 5 && preview_merge(s, 3, 6) == 0
+    assert preview_dest(s, 3, 7) == -1 && preview_merge(s, 3, 7) == 0
+    // Row 2: [4,2,2,0] -> 8->8(0), 9->9(4), 10->9(4), 11->-1(0)
+    assert preview_dest(s, 3, 8) == 8 && preview_merge(s, 3, 8) == 0
+    assert preview_dest(s, 3, 9) == 9 && preview_merge(s, 3, 9) == 4
+    assert preview_dest(s, 3, 10) == 9 && preview_merge(s, 3, 10) == 4
+    assert preview_dest(s, 3, 11) == -1 && preview_merge(s, 3, 11) == 0
+    // Row 3: [2,0,2,4] -> 12->12(4), 13->-1(0), 14->12(4), 15->13(0)
+    assert preview_dest(s, 3, 12) == 12 && preview_merge(s, 3, 12) == 4
+    assert preview_dest(s, 3, 13) == -1 && preview_merge(s, 3, 13) == 0
+    assert preview_dest(s, 3, 14) == 12 && preview_merge(s, 3, 14) == 4
+    assert preview_dest(s, 3, 15) == 13 && preview_merge(s, 3, 15) == 0
+
+    // Right (dir 1)
+    // Row 0: [2,2,2,2] -> 3->3(4), 2->3(4), 1->2(4), 0->2(4)
+    assert preview_dest(s, 1, 3) == 3 && preview_merge(s, 1, 3) == 4
+    assert preview_dest(s, 1, 2) == 3 && preview_merge(s, 1, 2) == 4
+    assert preview_dest(s, 1, 1) == 2 && preview_merge(s, 1, 1) == 4
+    assert preview_dest(s, 1, 0) == 2 && preview_merge(s, 1, 0) == 4
+    // Row 1: [2,2,4,0] -> 6->7(0), 5->6(4), 4->6(4), 7->-1(0)
+    assert preview_dest(s, 1, 4) == 6 && preview_merge(s, 1, 4) == 4
+    assert preview_dest(s, 1, 5) == 6 && preview_merge(s, 1, 5) == 4
+    assert preview_dest(s, 1, 6) == 7 && preview_merge(s, 1, 6) == 0
+    assert preview_dest(s, 1, 7) == -1 && preview_merge(s, 1, 7) == 0
+    // Row 2: [4,2,2,0] -> 10->11(4), 9->11(4), 8->10(0), 11->-1(0)
+    assert preview_dest(s, 1, 8) == 10 && preview_merge(s, 1, 8) == 0
+    assert preview_dest(s, 1, 9) == 11 && preview_merge(s, 1, 9) == 4
+    assert preview_dest(s, 1, 10) == 11 && preview_merge(s, 1, 10) == 4
+    assert preview_dest(s, 1, 11) == -1 && preview_merge(s, 1, 11) == 0
+    // Row 3: [2,0,2,4] -> 15->15(0), 14->14(4), 12->14(4), 13->-1(0)
+    assert preview_dest(s, 1, 12) == 14 && preview_merge(s, 1, 12) == 4
+    assert preview_dest(s, 1, 13) == -1 && preview_merge(s, 1, 13) == 0
+    assert preview_dest(s, 1, 14) == 14 && preview_merge(s, 1, 14) == 4
+    assert preview_dest(s, 1, 15) == 15 && preview_merge(s, 1, 15) == 0
+}
+
+test "preview up and down across all columns" {
+    let s = make_empty_state(202, 0)
+    // Col 0: [2, 2, 2, 2]
+    // Col 1: [2, 2, 4, 0]
+    // Col 2: [4, 2, 2, 0]
+    // Col 3: [2, 0, 2, 4]
+    s.cells = [
+        2, 2, 4, 2,
+        2, 2, 2, 0,
+        2, 4, 2, 2,
+        2, 0, 0, 4,
+    ]
+    assert preview_changed(s, 0) == 1
+    assert preview_changed(s, 2) == 1
+
+    // Up (dir 0)
+    // Col 0: 0->0(4), 4->0(4), 8->4(4), 12->4(4)
+    assert preview_dest(s, 0, 0) == 0 && preview_merge(s, 0, 0) == 4
+    assert preview_dest(s, 0, 4) == 0 && preview_merge(s, 0, 4) == 4
+    assert preview_dest(s, 0, 8) == 4 && preview_merge(s, 0, 8) == 4
+    assert preview_dest(s, 0, 12) == 4 && preview_merge(s, 0, 12) == 4
+    // Col 1: 1->1(4), 5->1(4), 9->5(0), 13->-1(0)
+    assert preview_dest(s, 0, 1) == 1 && preview_merge(s, 0, 1) == 4
+    assert preview_dest(s, 0, 5) == 1 && preview_merge(s, 0, 5) == 4
+    assert preview_dest(s, 0, 9) == 5 && preview_merge(s, 0, 9) == 0
+    assert preview_dest(s, 0, 13) == -1 && preview_merge(s, 0, 13) == 0
+    // Col 2: 2->2(0), 6->6(4), 10->6(4), 14->-1(0)
+    assert preview_dest(s, 0, 2) == 2 && preview_merge(s, 0, 2) == 0
+    assert preview_dest(s, 0, 6) == 6 && preview_merge(s, 0, 6) == 4
+    assert preview_dest(s, 0, 10) == 6 && preview_merge(s, 0, 10) == 4
+    assert preview_dest(s, 0, 14) == -1 && preview_merge(s, 0, 14) == 0
+    // Col 3: 3->3(4), 7->-1(0), 11->3(4), 15->7(0)
+    assert preview_dest(s, 0, 3) == 3 && preview_merge(s, 0, 3) == 4
+    assert preview_dest(s, 0, 7) == -1 && preview_merge(s, 0, 7) == 0
+    assert preview_dest(s, 0, 11) == 3 && preview_merge(s, 0, 11) == 4
+    assert preview_dest(s, 0, 15) == 7 && preview_merge(s, 0, 15) == 0
+
+    // Down (dir 2)
+    // Col 0: 12->12(4), 8->12(4), 4->8(4), 0->8(4)
+    assert preview_dest(s, 2, 12) == 12 && preview_merge(s, 2, 12) == 4
+    assert preview_dest(s, 2, 8) == 12 && preview_merge(s, 2, 8) == 4
+    assert preview_dest(s, 2, 4) == 8 && preview_merge(s, 2, 4) == 4
+    assert preview_dest(s, 2, 0) == 8 && preview_merge(s, 2, 0) == 4
+    // Col 1: 9->13(0), 5->9(4), 1->9(4), 13->-1(0)
+    assert preview_dest(s, 2, 1) == 9 && preview_merge(s, 2, 1) == 4
+    assert preview_dest(s, 2, 5) == 9 && preview_merge(s, 2, 5) == 4
+    assert preview_dest(s, 2, 9) == 13 && preview_merge(s, 2, 9) == 0
+    assert preview_dest(s, 2, 13) == -1 && preview_merge(s, 2, 13) == 0
+    // Col 2: 10->14(4), 6->14(4), 2->10(0), 14->-1(0)
+    assert preview_dest(s, 2, 2) == 10 && preview_merge(s, 2, 2) == 0
+    assert preview_dest(s, 2, 6) == 14 && preview_merge(s, 2, 6) == 4
+    assert preview_dest(s, 2, 10) == 14 && preview_merge(s, 2, 10) == 4
+    assert preview_dest(s, 2, 14) == -1 && preview_merge(s, 2, 14) == 0
+    // Col 3: 15->15(0), 11->11(4), 3->11(4), 7->-1(0)
+    assert preview_dest(s, 2, 3) == 11 && preview_merge(s, 2, 3) == 4
+    assert preview_dest(s, 2, 7) == -1 && preview_merge(s, 2, 7) == 0
+    assert preview_dest(s, 2, 11) == 11 && preview_merge(s, 2, 11) == 4
+    assert preview_dest(s, 2, 15) == 15 && preview_merge(s, 2, 15) == 0
+}
+
+test "preview handles no-op, OOB, invalid dir, won, over, and does not mutate state" {
+    let s = make_empty_state(303, 0)
+    s.cells = [
+        2, 4, 0, 0,
+        8, 16, 0, 0,
+        0, 0, 0, 0,
+        0, 0, 0, 0,
+    ]
+    let snap_cells = s.cells
+    let snap_rng = s.rng
+    let snap_score = s.score
+    let snap_status = s.status
+    let snap_undo = s.undo_count
+
+    // Left and up are no-ops; right and down change the board.
+    assert preview_changed(s, 3) == 0
+    assert preview_changed(s, 0) == 0
+    assert preview_changed(s, 1) == 1
+    assert preview_changed(s, 2) == 1
+
+    // Invalid dirs
+    assert preview_changed(s, -1) == 0
+    assert preview_changed(s, 4) == 0
+    assert preview_dest(s, -1, 0) == -1
+    assert preview_dest(s, 4, 0) == -1
+    assert preview_merge(s, -1, 0) == 0
+    assert preview_merge(s, 4, 0) == 0
+
+    // OOB and empty cells
+    assert preview_dest(s, 1, -1) == -1
+    assert preview_dest(s, 1, 16) == -1
+    assert preview_dest(s, 1, 2) == -1
+    assert preview_merge(s, 1, -1) == 0
+    assert preview_merge(s, 1, 16) == 0
+    assert preview_merge(s, 1, 2) == 0
+
+    // Verify no mutation
+    assert s.cells == snap_cells
+    assert s.rng == snap_rng
+    assert s.score == snap_score
+    assert s.status == snap_status
+    assert s.undo_count == snap_undo
+
+    // Status WON gates all previews
+    s.status = STATUS_WON
+    for dir in 0..4i32 {
+        assert preview_changed(s, dir) == 0
+        assert preview_dest(s, dir, 0) == -1
+        assert preview_merge(s, dir, 0) == 0
+    }
+
+    // Status OVER gates all previews
+    s.status = STATUS_OVER
+    for dir in 0..4i32 {
+        assert preview_changed(s, dir) == 0
+        assert preview_dest(s, dir, 0) == -1
+        assert preview_merge(s, dir, 0) == 0
+    }
+}
+
+test "exported game_preview_* APIs do not mutate handle state" {
+    let h = game_new(777)
+    let before: [i32; 16] = [0; 16]
+    for i in 0..16i32 {
+        before[i.to_u64()] = game_cell(h, i)
+    }
+    let before_score = game_score(h)
+    let before_best = game_best(h)
+    let before_status = game_status(h)
+    let before_undo = game_can_undo(h)
+    let before_spawn = game_last_spawn(h)
+    let before_mask = game_merged_mask(h)
+
+    let any_changed: i32 = 0
+    for dir in 0..4i32 {
+        let ch = game_preview_changed(h, dir)
+        assert ch == 0 || ch == 1
+        if ch == 1 {
+            any_changed = 1
+        }
+        for i in 0..16i32 {
+            let d = game_preview_dest(h, dir, i)
+            let m = game_preview_merge(h, dir, i)
+            if before[i.to_u64()] == 0 {
+                assert d == -1
+                assert m == 0
+            } else {
+                assert d >= 0 && d < 16
+                assert m == 0 || m == before[i.to_u64()] * 2
+            }
+        }
+        assert game_preview_dest(h, dir, -1) == -1
+        assert game_preview_dest(h, dir, 16) == -1
+        assert game_preview_merge(h, dir, -1) == 0
+        assert game_preview_merge(h, dir, 16) == 0
+    }
+    assert any_changed == 1
+
+    for i in 0..16i32 {
+        assert game_cell(h, i) == before[i.to_u64()]
+    }
+    assert game_score(h) == before_score
+    assert game_best(h) == before_best
+    assert game_status(h) == before_status
+    assert game_can_undo(h) == before_undo
+    assert game_last_spawn(h) == before_spawn
+    assert game_merged_mask(h) == before_mask
+    game_drop(h)
+}
+
+test "game_moves tracks increments, ignores no-ops, restores on undo, and resets" {
+    let s = make_empty_state(515, 0)
+    s.cells = [
+        2, 4, 0, 0,
+        8, 16, 0, 0,
+        0, 0, 0, 0,
+        0, 0, 0, 0,
+    ]
+    assert s.moves == 0
+
+    // No-op moves must not increment moves counter
+    assert apply_move(mut s, 3) == 0
+    assert apply_move(mut s, 0) == 0
+    assert s.moves == 0
+
+    // Committed moves increment moves and save previous value in undo ring
+    assert apply_move(mut s, 1) == 1
+    assert s.moves == 1
+    assert apply_move(mut s, 2) == 1
+    assert s.moves == 2
+
+    // Undo restores exact moves count
+    assert apply_undo(mut s) == 1
+    assert s.moves == 1
+    assert apply_undo(mut s) == 1
+    assert s.moves == 0
+    assert apply_undo(mut s) == 0
+    assert s.moves == 0
+
+    // Test exported handle API + reset + >16-step undo ring wrap
+    let h = game_new(2026)
+    assert game_moves(h) == 0
+    let made: i32 = 0
+    for step in 0..24i32 {
+        let dir: i32 = step % 4
+        if game_move(h, dir) == 1 {
+            made += 1
+        } else {
+            let hint = game_hint(h)
+            if hint >= 0 && game_move(h, hint) == 1 {
+                made += 1
+            }
+        }
+        assert game_moves(h) == made
+    }
+    assert made > 16
+    assert game_undo(h) == 1
+    assert game_moves(h) == made - 1
+    assert game_undo(h) == 1
+    assert game_moves(h) == made - 2
+    game_reset(h, 42)
+    assert game_moves(h) == 0
+    game_drop(h)
+}
+
+test "game_max_tile returns maximum cell value without mutation" {
+    let s = make_empty_state(19, 0)
+    assert max_tile(s) == 0
+
+    s.cells = [
+        2, 4, 8, 16,
+        32, 64, 128, 256,
+        0, 512, 0, 1024,
+        2, 4, 8, 16,
+    ]
+    assert max_tile(s) == 1024
+
+    // Exported handle API
+    let h = game_new(888)
+    let expected: i32 = 0
+    for i in 0..16i32 {
+        let v = game_cell(h, i)
+        if v > expected {
+            expected = v
+        }
+    }
+    assert expected == 2 || expected == 4
+    assert game_max_tile(h) == expected
+    let _ = game_move(h, 3)
+    let expected2: i32 = 0
+    for i in 0..16i32 {
+        let v = game_cell(h, i)
+        if v > expected2 {
+            expected2 = v
+        }
+    }
+    assert game_max_tile(h) == expected2
+    game_drop(h)
+}
+
+test "game_hint prefers obvious high-value merge and handles won/over/locked states" {
+    let s = make_empty_state(42, 0)
+    // Two 1024 tiles can merge horizontally (left=3 or right=1), never vertically (up=0 or down=2).
+    s.cells = [
+        1024, 1024, 4, 2,
+        16, 32, 64, 8,
+        0, 0, 0, 0,
+        0, 0, 0, 0,
+    ]
+    let d = compute_hint(s)
+    assert d == 3 || d == 1
+    assert preview_changed(s, d) == 1
+
+    // Specifically prefers keeping 2048 in the left corner (dir=3)
+    let s_corner = make_empty_state(43, 0)
+    s_corner.cells = [
+        512, 512, 8, 2,
+        128, 64, 4, 0,
+        16, 8, 0, 0,
+        2, 0, 0, 0,
+    ]
+    let dc = compute_hint(s_corner)
+    assert dc == 3 || dc == 1
+    assert preview_changed(s_corner, dc) == 1
+
+    // Vertical high-value merge (1024 + 1024 in col 0)
+    let s_vert = make_empty_state(44, 0)
+    s_vert.cells = [
+        1024, 8, 4, 2,
+        1024, 16, 32, 64,
+        0, 0, 0, 0,
+        0, 0, 0, 0,
+    ]
+    let dv = compute_hint(s_vert)
+    assert dv == 0 || dv == 2
+    assert preview_changed(s_vert, dv) == 1
+
+    // Returns -1 when won
+    s.status = STATUS_WON
+    assert compute_hint(s) == -1
+
+    // Returns -1 when game over
+    s.status = STATUS_OVER
+    assert compute_hint(s) == -1
+
+    // Returns -1 when status is playing but board has zero legal moves
+    let s_locked = make_empty_state(45, 0)
+    s_locked.cells = [
+        2, 4, 2, 4,
+        4, 2, 4, 2,
+        2, 4, 2, 4,
+        4, 2, 4, 2,
+    ]
+    assert compute_hint(s_locked) == -1
+}
+
+test "game_hint returns legal moves and does not mutate GameState" {
+    let h = game_new(1337)
+    for _ in 0..30i32 {
+        if game_status(h) != STATUS_PLAYING {
+            break
+        }
+        let before: [i32; 16] = [0; 16]
+        for i in 0..16i32 {
+            before[i.to_u64()] = game_cell(h, i)
+        }
+        let before_score = game_score(h)
+        let before_best = game_best(h)
+        let before_moves = game_moves(h)
+        let before_max = game_max_tile(h)
+        let before_status = game_status(h)
+        let before_undo = game_can_undo(h)
+        let before_spawn = game_last_spawn(h)
+        let before_mask = game_merged_mask(h)
+
+        let hint = game_hint(h)
+        assert hint >= 0 && hint <= 3
+        assert game_preview_changed(h, hint) == 1
+
+        // Verify zero mutation
+        for i in 0..16i32 {
+            assert game_cell(h, i) == before[i.to_u64()]
+        }
+        assert game_score(h) == before_score
+        assert game_best(h) == before_best
+        assert game_moves(h) == before_moves
+        assert game_max_tile(h) == before_max
+        assert game_status(h) == before_status
+        assert game_can_undo(h) == before_undo
+        assert game_last_spawn(h) == before_spawn
+        assert game_merged_mask(h) == before_mask
+
+        assert game_move(h, hint) == 1
+    }
+    game_drop(h)
+}
+
+test "edge seeds 0, -1, and i32 min initialize valid boards and play cleanly" {
+    let seeds: [i32; 3] = [0, -1, -2147483647 - 1]
+    for si in 0..3u64 {
+        let seed: i32 = seeds[si]
+        let h = game_new(seed)
+        let count: i32 = 0
+        for i in 0..16i32 {
+            let v = game_cell(h, i)
+            assert check_cell_valid(v)
+            if v != 0 {
+                count += 1
+            }
+        }
+        assert count == 2
+        assert game_score(h) == 0
+        assert game_moves(h) == 0
+        assert game_status(h) == STATUS_PLAYING
+
+        let hint = game_hint(h)
+        assert hint >= 0 && hint <= 3
+        assert game_move(h, hint) == 1
+        assert game_moves(h) == 1
+
+        game_reset(h, seed)
+        assert game_moves(h) == 0
+        assert game_score(h) == 0
+        game_drop(h)
+    }
+}
+
+test "score and moves saturate cleanly at i32 max without overflow trap" {
+    let s = make_empty_state(42, 0)
+    s.cells = [
+        4, 4, 0, 0,
+        0, 0, 0, 0,
+        0, 0, 0, 0,
+        0, 0, 0, 0,
+    ]
+    s.score = I32_MAX - 4
+    s.best = I32_MAX - 4
+    s.moves = I32_MAX
+
+    assert apply_move(mut s, 3) == 1
+    assert s.score == I32_MAX
+    assert s.best == I32_MAX
+    assert s.moves == I32_MAX
+
+    // Subsequent move also stays saturated without trapping
+    s.cells = [
+        8, 8, 0, 0,
+        0, 0, 0, 0,
+        0, 0, 0, 0,
+        0, 0, 0, 0,
+    ]
+    assert apply_move(mut s, 3) == 1
+    assert s.score == I32_MAX
+    assert s.moves == I32_MAX
+}
+
+
+

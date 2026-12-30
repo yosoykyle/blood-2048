@@ -1,0 +1,711 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+  <meta name="color-scheme" content="dark">
+  <meta name="theme-color" content="#0a0a0a">
+  <script>
+    try {
+      const saved = localStorage.getItem('color-scheme');
+      const csMeta = document.querySelector('meta[name="color-scheme"]');
+      const tcMeta = document.querySelector('meta[name="theme-color"]');
+      if (saved === 'light') {
+        if (csMeta) csMeta.content = 'light';
+        if (tcMeta) tcMeta.content = '#f4f1ec';
+      } else if (saved === 'dark') {
+        if (csMeta) csMeta.content = 'dark';
+        if (tcMeta) tcMeta.content = '#0a0a0a';
+      } else if (saved === 'system') {
+        const prefersDark = window.matchMedia('(prefers-color-scheme: dark)').matches;
+        if (csMeta) csMeta.content = 'light dark';
+        if (tcMeta) tcMeta.content = prefersDark ? '#0a0a0a' : '#f4f1ec';
+      }
+    } catch (_) {}
+  </script>
+  <meta name="description" content="Blood 2048 — a tactile, blazing-fast 2048 puzzle game powered by Blood WebAssembly with smart hints, daily challenges, combo streaks, and procedural Web Audio.">
+  <title>BLOOD 2048</title>
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 1024 1024'%3E%3Crect width='1024' height='1024' rx='224' fill='%230e0e0e'/%3E%3Cpath d='M 494.75 307.36 A 20 20 0 0 1 529.25 307.36 L 648.24 510 A 158 158 0 1 1 375.76 510 Z' fill='%23dc1f3a'/%3E%3C/svg%3E">
+  <link rel="stylesheet" href="./styles.css">
+</head>
+<body>
+  <a href="#board-region" class="skip-link visually-hidden">Skip to game board</a>
+
+  <div class="app-shell">
+    <header class="pane-brand">
+      <svg class="brand-drop" id="brand-drop" data-peak-tier="low" viewBox="354 297.48 316 450.54" fill="currentColor" aria-hidden="true" focusable="false">
+        <path d="M 494.75 307.36 A 20 20 0 0 1 529.25 307.36 L 648.24 510 A 158 158 0 1 1 375.76 510 Z"/>
+      </svg>
+      <h1 class="wordmark">
+        <span class="wordmark-blood">BLOOD</span>
+        <span class="wordmark-num">2048</span>
+      </h1>
+    </header>
+
+    <div class="pane-utils" aria-label="Utilities">
+      <button
+        type="button"
+        id="sound-toggle-btn"
+        class="ghost-icon-btn"
+        data-muted="false"
+        aria-label="Mute sound"
+        title="Toggle sound (M)"
+      >
+        <svg class="sound-icon sound-icon--on" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+          <path d="M3 9v6h4l5 5V4L7 9H3zm13.5 3c0-1.77-1.02-3.29-2.5-4.03v8.05c1.48-.73 2.5-2.25 2.5-4.02zM14 3.23v2.06c2.89.86 5 3.54 5 6.71s-2.11 5.85-5 6.71v2.06c4.01-.91 7-4.49 7-8.77s-2.99-7.86-7-8.77z"/>
+        </svg>
+        <svg class="sound-icon sound-icon--off" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+          <path d="M16.5 12c0-1.77-1.02-3.29-2.5-4.03v2.21l2.45 2.45c.03-.2.05-.41.05-.63zm2.5 0c0 .94-.2 1.82-.54 2.64l1.51 1.51C20.63 14.91 21 13.5 21 12c0-4.28-2.99-7.86-7-8.77v2.06c2.89.86 5 3.54 5 6.71zM4.27 3L3 4.27 7.73 9H3v6h4l5 5v-6.73l4.25 4.25c-.67.52-1.42.93-2.25 1.18v2.06c1.38-.31 2.63-.95 3.69-1.81L19.73 21 21 19.73l-9-9L4.27 3zM12 4L9.91 6.09 12 8.18V4z"/>
+        </svg>
+      </button>
+
+      <button
+        type="button"
+        id="theme-toggle-btn"
+        class="ghost-icon-btn"
+        aria-label="Toggle color theme"
+        title="Toggle theme"
+      >
+        <svg class="theme-icon theme-icon--to-dark" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+          <path d="M12 3a9 9 0 1 0 9 9c0-.46-.04-.92-.1-1.36a5.389 5.389 0 0 1-4.4 2.26 5.403 5.403 0 0 1-3.14-9.8c-.44-.06-.9-.1-1.36-.1z"/>
+        </svg>
+        <svg class="theme-icon theme-icon--to-light" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+          <path d="M12 7c-2.76 0-5 2.24-5 5s2.24 5 5 5 5-2.24 5-5-2.24-5-5-5zM2 13h2c.55 0 1-.45 1-1s-.45-1-1-1H2c-.55 0-1 .45-1 1s.45 1 1 1zm18 0h2c.55 0 1-.45 1-1s-.45-1-1-1h-2c-.55 0-1 .45-1 1s.45 1 1 1zM11 2v2c0 .55.45 1 1 1s1-.45 1-1V2c0-.55-.45-1-1-1s-1 .45-1 1zm0 18v2c0 .55.45 1 1 1s1-.45 1-1v-2c0-.55-.45-1-1-1s-1 .45-1 1zM5.99 4.58a.996.996 0 0 0-1.41 0 .996.996 0 0 0 0 1.41l1.06 1.06c.39.39 1.03.39 1.41 0s.39-1.03 0-1.41L5.99 4.58zm12.37 12.37a.996.996 0 0 0-1.41 0 .996.996 0 0 0 0 1.41l1.06 1.06c.39.39 1.03.39 1.41 0a.996.996 0 0 0 0-1.41l-1.06-1.06zm1.06-10.96a.996.996 0 0 0 0-1.41.996.996 0 0 0-1.41 0l-1.06 1.06c-.39.39-.39 1.03 0 1.41s1.03.39 1.41 0l1.06-1.06zM7.05 18.36a.996.996 0 0 0 0-1.41.996.996 0 0 0-1.41 0l-1.06 1.06c-.39.39-.39 1.03 0 1.41s1.03.39 1.41 0l1.06-1.06z"/>
+        </svg>
+        <span class="visually-hidden theme-action-label theme-action-label--to-dark">Switch to dark theme</span>
+        <span class="visually-hidden theme-action-label theme-action-label--to-light">Switch to light theme</span>
+      </button>
+
+      <button
+        type="button"
+        id="info-btn"
+        class="ghost-icon-btn"
+        aria-label="How to play and engine info"
+        aria-haspopup="dialog"
+        aria-controls="info-dialog"
+        title="Guide &amp; info"
+      >
+        <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+          <path d="M11 7h2v2h-2zm0 4h2v6h-2zm1-9C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm0 18c-4.41 0-8-3.59-8-8s3.59-8 8-8 8 3.59 8 8-3.59 8-8 8z"/>
+        </svg>
+      </button>
+    </div>
+
+    <div class="pane-scores" role="group" aria-label="Game scores">
+      <div class="score-box" id="score-box">
+        <div class="score-label-row">
+          <span class="score-label" id="score-label">Score</span>
+          <span class="blood-stamp streak-stamp" id="streak-stamp" hidden>2×</span>
+        </div>
+        <span class="score-value" id="score-value" aria-labelledby="score-label">0</span>
+        <span class="score-delta-layer" id="score-delta-layer" aria-hidden="true"></span>
+      </div>
+      <div class="score-box score-box--best">
+        <div class="score-label-row">
+          <span class="score-label" id="best-label">Best</span>
+          <span class="sync-status" id="sync-status" data-state="idle" aria-live="polite" hidden></span>
+        </div>
+        <span class="score-value" id="best-value" aria-labelledby="best-label">0</span>
+      </div>
+    </div>
+
+    <div class="pane-mode">
+      <div class="mode-top-row">
+        <div class="mode-switch" role="radiogroup" aria-label="Game mode">
+          <button type="button" class="mode-btn" role="radio" data-mode="classic" aria-checked="true">Classic</button>
+          <button type="button" class="mode-btn" role="radio" data-mode="daily" aria-checked="false">Daily</button>
+        </div>
+        <span class="moves-meta" id="moves-counter" aria-label="Moves taken">0 moves</span>
+      </div>
+      <p class="mode-explainer" id="mode-explainer" hidden>UTC · resets 00:00</p>
+    </div>
+
+    <main class="pane-board" id="board-region" tabindex="-1" aria-label="2048 game board">
+      <div class="board-frame">
+        <div class="board-surface" id="board-surface" data-peak-tier="low">
+          <div class="grid-backdrop" aria-hidden="true">
+            <div class="grid-slot"></div>
+            <div class="grid-slot"></div>
+            <div class="grid-slot"></div>
+            <div class="grid-slot"></div>
+            <div class="grid-slot"></div>
+            <div class="grid-slot"></div>
+            <div class="grid-slot"></div>
+            <div class="grid-slot"></div>
+            <div class="grid-slot"></div>
+            <div class="grid-slot"></div>
+            <div class="grid-slot"></div>
+            <div class="grid-slot"></div>
+            <div class="grid-slot"></div>
+            <div class="grid-slot"></div>
+            <div class="grid-slot"></div>
+            <div class="grid-slot"></div>
+          </div>
+
+          <div class="preview-layer" id="preview-layer" aria-hidden="true"></div>
+          <div class="fx-layer" id="fx-layer" aria-hidden="true"></div>
+          <div class="tile-layer" id="tile-layer" aria-hidden="true"></div>
+          <div class="preview-overlay-layer" id="preview-overlay-layer" aria-hidden="true"></div>
+
+          <!-- Accessible textual snapshot of the board for screen readers -->
+          <div class="visually-hidden" id="board-a11y-summary"></div>
+
+          <!-- Loading state overlay -->
+          <div class="board-overlay board-overlay--loading" id="loading-overlay">
+            <div class="overlay-card">
+              <div class="loading-shape" aria-hidden="true"></div>
+              <h2 class="overlay-title">Preparing board</h2>
+              <p class="overlay-body">Starting up the Blood game engine…</p>
+            </div>
+          </div>
+
+          <!-- Error / Missing WASM state overlay -->
+          <div class="board-overlay board-overlay--error" id="error-overlay" hidden>
+            <div class="overlay-card">
+              <div class="overlay-badge overlay-badge--error">
+                <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+                  <path d="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm1 15h-2v-2h2v2zm0-4h-2V7h2v6z"/>
+                </svg>
+                <span>Engine unavailable</span>
+              </div>
+              <h2 class="overlay-title" id="error-title">Could not start game</h2>
+              <p class="overlay-body" id="error-message">
+                The compiled Blood game engine could not be loaded right now. Try refreshing or check details below.
+              </p>
+              <pre class="overlay-detail" id="error-detail" tabindex="0" aria-label="Error diagnostic details" hidden><code id="error-detail-code"></code></pre>
+              <div class="overlay-actions">
+                <button type="button" id="retry-load-btn" class="btn btn-primary">Retry</button>
+                <button type="button" id="copy-error-btn" class="btn btn-tonal btn-copy" data-copied="false">
+                  <svg class="btn-icon copy-icon--default" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+                    <path d="M16 1H4c-1.1 0-2 .9-2 2v14h2V3h12V1zm3 4H8c-1.1 0-2 .9-2 2v14c0 1.1.9 2 2 2h11c1.1 0 2-.9 2-2V7c0-1.1-.9-2-2-2zm0 16H8V7h11v14z"/>
+                  </svg>
+                  <svg class="btn-icon copy-icon--done" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+                    <path d="M9 16.17 4.83 12l-1.42 1.41L9 19 21 7l-1.41-1.41z"/>
+                  </svg>
+                  <span id="copy-error-label">Copy error</span>
+                </button>
+                <button type="button" id="error-info-btn" class="btn btn-tonal">Engine info</button>
+              </div>
+            </div>
+          </div>
+
+          <!-- Win overlay -->
+          <div class="board-overlay board-overlay--win" id="win-overlay" hidden>
+            <div class="overlay-card">
+              <div class="overlay-badge overlay-badge--win">
+                <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+                  <path d="M19 5h-2V3H7v2H5c-1.1 0-2 .9-2 2v1c0 2.55 1.92 4.63 4.39 4.94A5.01 5.01 0 0 0 11 15.9V19H7v2h10v-2h-4v-3.1a5.01 5.01 0 0 0 3.61-2.96C19.08 12.63 21 10.55 21 8V7c0-1.1-.9-2-2-2zM5 8V7h2v3.82C5.84 10.4 5 9.3 5 8zm14 0c0 1.3-.84 2.4-2 2.82V7h2v1z"/>
+                </svg>
+                <span>2048 Reached</span>
+              </div>
+              <h2 class="overlay-title">Tile forged.</h2>
+              <p class="overlay-body" id="win-summary">
+                You reached 2048. Keep pushing higher or start a fresh board.
+              </p>
+              <div class="overlay-actions">
+                <button type="button" id="keep-playing-btn" class="btn btn-primary">Keep Playing</button>
+                <button type="button" id="win-share-btn" class="btn btn-tonal">
+                  <svg class="btn-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+                    <path d="M18 16.08c-.76 0-1.44.3-1.96.77L8.91 12.7c.05-.23.09-.46.09-.7s-.04-.47-.09-.7l7.05-4.11c.54.5 1.25.81 2.04.81 1.66 0 3-1.34 3-3s-1.34-3-3-3-3 1.34-3 3c0 .24.04.47.09.7L8.04 9.81C7.5 9.31 6.79 9 6 9c-1.66 0-3 1.34-3 3s1.34 3 3 3c.79 0 1.5-.31 2.04-.81l7.12 4.16c-.05.21-.08.43-.08.65 0 1.61 1.31 2.92 2.92 2.92s2.92-1.31 2.92-2.92-1.31-2.92-2.92-2.92z"/>
+                  </svg>
+                  <span class="share-label">Share Card</span>
+                </button>
+                <button type="button" id="win-post-btn" class="btn btn-tonal">
+                  <svg class="btn-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+                    <path d="M19 5h-2V3H7v2H5c-1.1 0-2 .9-2 2v1c0 2.55 1.92 4.63 4.39 4.94A5.01 5.01 0 0 0 11 15.9V19H7v2h10v-2h-4v-3.1a5.01 5.01 0 0 0 3.61-2.96C19.08 12.63 21 10.55 21 8V7c0-1.1-.9-2-2-2zM5 8V7h2v3.82C5.84 10.4 5 9.3 5 8zm14 0c0 1.3-.84 2.4-2 2.82V7h2v1z"/>
+                  </svg>
+                  <span>Post Score</span>
+                </button>
+                <button type="button" id="win-new-game-btn" class="btn btn-tonal">New Game</button>
+              </div>
+            </div>
+          </div>
+
+          <!-- Game over overlay -->
+          <div class="board-overlay board-overlay--over" id="over-overlay" hidden>
+            <div class="overlay-card">
+              <div class="overlay-badge">
+                <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+                  <path d="M12 2C6.47 2 2 6.47 2 12s4.47 10 10 10 10-4.47 10-10S17.53 2 12 2zm5 13.59L15.59 17 12 13.41 8.41 17 7 15.59 10.59 12 7 8.41 8.41 7 12 10.59 15.59 7 17 8.41 13.41 12 17 15.59z"/>
+                </svg>
+                <span>No moves left</span>
+              </div>
+              <h2 class="overlay-title">Game Over</h2>
+              <p class="overlay-body" id="over-summary">Final score: 0</p>
+              <div class="overlay-actions">
+                <button type="button" id="try-again-btn" class="btn btn-primary">Try Again</button>
+                <button type="button" id="over-share-btn" class="btn btn-tonal">
+                  <svg class="btn-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+                    <path d="M18 16.08c-.76 0-1.44.3-1.96.77L8.91 12.7c.05-.23.09-.46.09-.7s-.04-.47-.09-.7l7.05-4.11c.54.5 1.25.81 2.04.81 1.66 0 3-1.34 3-3s-1.34-3-3-3-3 1.34-3 3c0 .24.04.47.09.7L8.04 9.81C7.5 9.31 6.79 9 6 9c-1.66 0-3 1.34-3 3s1.34 3 3 3c.79 0 1.5-.31 2.04-.81l7.12 4.16c-.05.21-.08.43-.08.65 0 1.61 1.31 2.92 2.92 2.92s2.92-1.31 2.92-2.92-1.31-2.92-2.92-2.92z"/>
+                  </svg>
+                  <span class="share-label">Share Card</span>
+                </button>
+                <button type="button" id="over-post-btn" class="btn btn-tonal">
+                  <svg class="btn-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+                    <path d="M19 5h-2V3H7v2H5c-1.1 0-2 .9-2 2v1c0 2.55 1.92 4.63 4.39 4.94A5.01 5.01 0 0 0 11 15.9V19H7v2h10v-2h-4v-3.1a5.01 5.01 0 0 0 3.61-2.96C19.08 12.63 21 10.55 21 8V7c0-1.1-.9-2-2-2zM5 8V7h2v3.82C5.84 10.4 5 9.3 5 8zm14 0c0 1.3-.84 2.4-2 2.82V7h2v1z"/>
+                  </svg>
+                  <span>Post Score</span>
+                </button>
+                <button type="button" id="over-undo-btn" class="btn btn-tonal" hidden>Undo Move</button>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </main>
+
+    <nav class="pane-quick-social" aria-label="Ranks, story card, and badges">
+      <button type="button" id="quick-ranks-btn" class="quick-social-link" aria-haspopup="dialog" aria-controls="leaderboard-dialog">
+        <svg class="globe-icon" id="quick-ranks-globe" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+          <circle cx="12" cy="12" r="9"/>
+          <path d="M3 12h18M12 3a13.5 13.5 0 0 1 0 18M12 3a13.5 13.5 0 0 0 0 18"/>
+        </svg>
+        <span id="quick-ranks-label">Ranks</span>
+      </button>
+      <span class="quick-social-sep" aria-hidden="true">·</span>
+      <button type="button" id="quick-story-btn" class="quick-social-link" aria-haspopup="dialog" aria-controls="story-dialog">
+        <span>Story Card</span>
+      </button>
+      <span class="quick-social-sep" aria-hidden="true">·</span>
+      <button type="button" id="quick-badges-btn" class="quick-social-link" aria-haspopup="dialog" aria-controls="info-dialog">
+        <span id="quick-badges-label">0/6 Badges</span>
+      </button>
+    </nav>
+
+    <div class="pane-actions" role="toolbar" aria-label="Game controls">
+      <button type="button" id="new-game-btn" class="btn btn-primary action-new">
+        <svg class="btn-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+          <path d="M12 5V2L8 6l4 4V7c3.31 0 6 2.69 6 6 0 1.01-.25 1.97-.7 2.8l1.46 1.46A7.93 7.93 0 0 0 20 13c0-4.42-3.58-8-8-8zm0 14c-3.31 0-6-2.69-6-6 0-1.01.25-1.97.7-2.8L5.24 7.74A7.93 7.93 0 0 0 4 13c0 4.42 3.58 8 8 8v3l4-4-4-4v3z"/>
+        </svg>
+        <span class="btn-label action-new-label">New Game</span>
+        <span class="btn-label action-new-short" aria-hidden="true">New</span>
+      </button>
+
+      <button type="button" id="undo-btn" class="btn btn-tonal action-undo" aria-disabled="true" aria-label="Undo last move" title="Undo (U)">
+        <svg class="btn-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+          <path d="M12.5 8c-2.65 0-5.05.99-6.9 2.6L2 7v9h9l-3.62-3.62c1.39-1.16 3.16-1.88 5.12-1.88 3.54 0 6.55 2.31 7.6 5.5l2.37-.78C21.08 11.03 17.15 8 12.5 8z"/>
+        </svg>
+        <span class="btn-label action-undo-label">Undo</span>
+      </button>
+
+      <button
+        type="button"
+        id="hint-btn"
+        class="btn btn-tonal action-hint"
+        aria-disabled="true"
+        aria-label="Show smart hint"
+        title="Smart Hint (H)"
+      >
+        <svg class="btn-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+          <path d="M9 21c0 .55.45 1 1 1h4c.55 0 1-.45 1-1v-1H9v1zm3-19C8.14 2 5 5.14 5 9c0 2.38 1.19 4.47 3 5.74V17c0 .55.45 1 1 1h6c.55 0 1-.45 1-1v-2.26c1.81-1.27 3-3.36 3-5.74 0-3.86-3.14-7-7-7zm2.85 11.1l-.85.6V16h-4v-2.3l-.85-.6A4.997 4.997 0 0 1 7 9c0-2.76 2.24-5 5-5s5 2.24 5 5c0 1.63-.8 3.16-2.15 4.1z"/>
+        </svg>
+        <span class="btn-label action-hint-label">Hint</span>
+      </button>
+    </div>
+
+    <section class="pane-rail" aria-label="Progress and social">
+      <div class="rail-tablist" role="tablist" aria-label="Progress and social">
+        <button type="button" id="rail-tab-tiles" class="rail-tab" role="tab" data-rail-tab="tiles" aria-selected="true" tabindex="0">Tiles</button>
+        <button type="button" id="rail-tab-ranks" class="rail-tab" role="tab" data-rail-tab="ranks" aria-selected="false" tabindex="-1">Ranks</button>
+        <button type="button" id="rail-tab-badges" class="rail-tab" role="tab" data-rail-tab="badges" aria-selected="false" tabindex="-1">Badges</button>
+      </div>
+
+      <div class="rail-tabpanel" id="rail-panel-tiles" role="tabpanel" aria-labelledby="rail-tab-tiles">
+        <div class="rail-header">
+          <h2 class="rail-title">Tile Progression</h2>
+          <span class="rail-meta" id="rail-highest">Max —</span>
+        </div>
+        <div class="rail-tile-progress" id="rail-tile-progress" aria-label="Tile values discovered this session"></div>
+        <button type="button" id="rail-share-btn" class="btn btn-tonal rail-cta-btn">
+          <svg class="btn-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+            <path d="M18 16.08c-.76 0-1.44.3-1.96.77L8.91 12.7c.05-.23.09-.46.09-.7s-.04-.47-.09-.7l7.05-4.11c.54.5 1.25.81 2.04.81 1.66 0 3-1.34 3-3s-1.34-3-3-3-3 1.34-3 3c0 .24.04.47.09.7L8.04 9.81C7.5 9.31 6.79 9 6 9c-1.66 0-3 1.34-3 3s1.34 3 3 3c.79 0 1.5-.31 2.04-.81l7.12 4.16c-.05.21-.08.43-.08.65 0 1.61 1.31 2.92 2.92 2.92s2.92-1.31 2.92-2.92-1.31-2.92-2.92-2.92z"/>
+          </svg>
+          <span>Share Story Card</span>
+        </button>
+      </div>
+
+      <div class="rail-tabpanel" id="rail-panel-ranks" role="tabpanel" aria-labelledby="rail-tab-ranks" hidden>
+        <div class="rail-rank-head">
+          <div class="rail-scope-group" role="group" aria-label="Leaderboard scope">
+            <button type="button" id="rail-scope-global" class="rail-scope-chip" data-rail-scope="global" aria-pressed="true">
+              <svg class="globe-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+                <circle cx="12" cy="12" r="9"/>
+                <path d="M3 12h18M12 3a13.5 13.5 0 0 1 0 18M12 3a13.5 13.5 0 0 0 0 18"/>
+              </svg>
+              <span>Global</span>
+            </button>
+            <button type="button" id="rail-scope-country" class="rail-scope-chip" data-rail-scope="country" aria-pressed="false">GL</button>
+          </div>
+        </div>
+
+        <div class="rail-rank-signed-out" id="rail-rank-signed-out">
+          <p class="rail-rank-prompt">Live global &amp; country rankings.</p>
+          <button type="button" id="rail-signin-btn" class="btn btn-tonal rail-cta-btn">Sign in with Google</button>
+        </div>
+
+        <div class="rail-rank-unavailable" id="rail-rank-unavailable" hidden>
+          <p class="rail-rank-prompt">Rankings offline. Story Cards work locally.</p>
+        </div>
+
+        <div class="rail-rank-live" id="rail-rank-live" hidden>
+          <p class="rail-rank-empty" id="rail-rank-empty" hidden>Loading rankings…</p>
+          <ol class="rail-rank-list" id="rail-rank-list" aria-label="Top 4 players"></ol>
+        </div>
+
+        <div class="rail-rank-foot">
+          <span class="rail-rank-self" id="rail-rank-self"></span>
+          <div class="rail-rank-foot-actions">
+            <button type="button" id="rail-post-btn" class="btn btn-tonal rail-mini-btn" hidden>Sync Now</button>
+            <button type="button" id="rail-full-lb-btn" class="rail-link-btn" aria-haspopup="dialog" aria-controls="leaderboard-dialog">Full Board ›</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="rail-tabpanel" id="rail-panel-badges" role="tabpanel" aria-labelledby="rail-tab-badges" hidden>
+        <div class="rail-header">
+          <h2 class="rail-title">Achievements</h2>
+          <span class="rail-meta" id="rail-badges-count">0 / 6</span>
+        </div>
+        <div class="rail-badges-grid" id="rail-badges-grid" aria-label="Game achievements"></div>
+      </div>
+    </section>
+
+    <footer class="pane-meta">
+      <p class="controls-meta" aria-label="Keyboard shortcuts">Arrows · U undo · H hint</p>
+    </footer>
+  </div>
+
+  <!-- Non-blocking Milestone Toast Region (native popover="manual" with fallback) -->
+  <div role="region" aria-label="Milestone notifications" class="toast-region">
+    <div id="milestone-toast" class="milestone-toast" popover="manual" data-open="false" hidden>
+      <svg class="toast-drop" viewBox="354 297.48 316 450.54" fill="currentColor" aria-hidden="true" focusable="false">
+        <path d="M 494.75 307.36 A 20 20 0 0 1 529.25 307.36 L 648.24 510 A 158 158 0 1 1 375.76 510 Z"/>
+      </svg>
+      <span class="toast-kicker" id="milestone-toast-kicker">New peak</span>
+      <span class="toast-value" id="milestone-toast-value">128</span>
+      <button type="button" id="milestone-toast-close" class="toast-close" popovertarget="milestone-toast" popovertargetaction="hide" aria-label="Dismiss milestone notification">
+        <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+          <path d="M19 6.41L17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z"/>
+        </svg>
+      </button>
+    </div>
+  </div>
+
+  <!-- Centralized polite live region -->
+  <div id="announcer" class="visually-hidden" aria-live="polite" aria-atomic="true"></div>
+
+  <!-- Native modal dialog: How to Play, Stats, Share & Collapsed Engine Info -->
+  <dialog id="info-dialog" class="m3-dialog" closedby="any" aria-labelledby="info-dialog-title">
+    <div class="dialog-shell">
+      <div class="dialog-header">
+        <h2 id="info-dialog-title" class="dialog-title">How to Play</h2>
+        <button type="button" id="dialog-close-btn" class="ghost-icon-btn" aria-label="Close dialog">
+          <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+            <path d="M19 6.41L17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z"/>
+          </svg>
+        </button>
+      </div>
+
+      <div class="dialog-content">
+        <section class="dialog-section">
+          <p class="section-copy">
+            Slide tiles with <strong>Arrow keys</strong>, <strong>WASD</strong>, swipe, or drag.
+            Matching numbers merge — chain merges on consecutive turns to build a <strong>combo streak</strong>.
+            Hold a direction or drag slowly to preview exact landings before committing.
+          </p>
+          <p class="section-copy">
+            <strong>Classic</strong> gives you a fresh random board to chase your all-time best.
+            <strong>Daily</strong> serves the exact same UTC-seeded board to everyone worldwide and resets at 00:00 UTC.
+            Shortcuts: <kbd>H</kbd> hint, <kbd>U</kbd> undo, <kbd>L</kbd> ranks, <kbd>M</kbd> mute, <kbd>R</kbd> reset.
+          </p>
+        </section>
+
+        <section class="dialog-section">
+          <div class="dialog-section-head">
+            <h3 class="section-heading">Achievements</h3>
+            <span class="section-count" id="achievements-count">0 / 6</span>
+          </div>
+          <div class="achievements-grid" id="achievements-grid" aria-label="Game achievements"></div>
+        </section>
+
+        <section class="dialog-section">
+          <h3 class="section-heading">Appearance</h3>
+          <div class="segmented-group" role="radiogroup" aria-label="Color theme preference">
+            <button type="button" class="segmented-btn" role="radio" data-theme-choice="system" aria-checked="false">
+              System
+            </button>
+            <button type="button" class="segmented-btn" role="radio" data-theme-choice="light" aria-checked="false">
+              Light
+            </button>
+            <button type="button" class="segmented-btn" role="radio" data-theme-choice="dark" aria-checked="true">
+              Dark
+            </button>
+          </div>
+        </section>
+
+        <section class="dialog-section">
+          <div class="dialog-section-head">
+            <h3 class="section-heading">Tile Collection</h3>
+            <button type="button" id="dialog-share-btn" class="btn btn-tonal btn-compact">
+              <svg class="btn-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+                <path d="M18 16.08c-.76 0-1.44.3-1.96.77L8.91 12.7c.05-.23.09-.46.09-.7s-.04-.47-.09-.7l7.05-4.11c.54.5 1.25.81 2.04.81 1.66 0 3-1.34 3-3s-1.34-3-3-3-3 1.34-3 3c0 .24.04.47.09.7L8.04 9.81C7.5 9.31 6.79 9 6 9c-1.66 0-3 1.34-3 3s1.34 3 3 3c.79 0 1.5-.31 2.04-.81l7.12 4.16c-.05.21-.08.43-.08.65 0 1.61 1.31 2.92 2.92 2.92s2.92-1.31 2.92-2.92-1.31-2.92-2.92-2.92z"/>
+              </svg>
+              <span class="share-label">Share Card</span>
+            </button>
+          </div>
+          <div class="tile-progress-strip" id="tile-progress-strip" aria-label="Tile values discovered this session"></div>
+        </section>
+
+        <section class="dialog-section dialog-section--details">
+          <details class="abi-details">
+            <summary>Under the hood — Blood WebAssembly</summary>
+            <dl class="engine-meta-grid" id="engine-meta-grid">
+              <div class="meta-item">
+                <dt>Status</dt>
+                <dd id="meta-status">Loading…</dd>
+              </div>
+              <div class="meta-item">
+                <dt>Module</dt>
+                <dd><code>./game2048.wasm</code></dd>
+              </div>
+              <div class="meta-item">
+                <dt>Binary size</dt>
+                <dd id="meta-size">—</dd>
+              </div>
+              <div class="meta-item">
+                <dt>Load time</dt>
+                <dd id="meta-load-time">—</dd>
+              </div>
+              <div class="meta-item">
+                <dt>Imports</dt>
+                <dd id="meta-imports">0 (freestanding)</dd>
+              </div>
+              <div class="meta-item">
+                <dt>ABI exports</dt>
+                <dd id="meta-abi-count">—</dd>
+              </div>
+            </dl>
+            <pre class="abi-code"><code>__wasm_call_ctors() -&gt; void               // called once on load
+game_new(seed: i32) -&gt; u64                // BigInt handle (std.hot)
+game_drop(h: u64) -&gt; void
+game_reset(h: u64, seed: i32) -&gt; void
+game_move(h: u64, dir: i32) -&gt; i32        // 0=up 1=right 2=down 3=left
+game_undo(h: u64) -&gt; i32                  // 1 if undone, 0 otherwise
+game_cell(h: u64, idx: i32) -&gt; i32        // idx 0..15 -&gt; tile value
+game_score(h: u64) -&gt; i32
+game_best(h: u64) -&gt; i32
+game_set_best(h: u64, best: i32) -&gt; void
+game_status(h: u64) -&gt; i32                // 0=playing 1=won 2=over
+game_continue(h: u64) -&gt; void
+game_can_undo(h: u64) -&gt; i32
+game_last_spawn(h: u64) -&gt; i32            // 0..15 or -1
+game_merged_mask(h: u64) -&gt; i32           // 16-bit mask of merged cells
+game_preview_changed(h: u64, dir: i32) -&gt; i32
+game_preview_dest(h: u64, dir: i32, src: i32) -&gt; i32
+game_preview_merge(h: u64, dir: i32, src: i32) -&gt; i32
+game_hint(h: u64) -&gt; i32                  // optional: 0..3 or -1
+game_moves(h: u64) -&gt; i32                 // optional: total moves
+game_max_tile(h: u64) -&gt; i32              // optional: highest tile</code></pre>
+          </details>
+        </section>
+      </div>
+
+      <div class="dialog-footer">
+        <button type="button" id="dialog-done-btn" class="btn btn-primary">Done</button>
+      </div>
+    </div>
+  </dialog>
+
+  <!-- Native modal dialog: Global Leaderboards (Firebase Auth + Firestore Enterprise) -->
+  <dialog id="leaderboard-dialog" class="m3-dialog m3-dialog--leaderboard" closedby="any" aria-labelledby="leaderboard-dialog-title">
+    <div class="dialog-shell">
+      <div class="dialog-header">
+        <h2 id="leaderboard-dialog-title" class="dialog-title">Leaderboard</h2>
+        <button type="button" id="lb-close-btn" class="ghost-icon-btn" aria-label="Close leaderboard">
+          <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+            <path d="M19 6.41L17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z"/>
+          </svg>
+        </button>
+      </div>
+
+      <div class="lb-auth-bar" id="lb-auth-bar" hidden>
+        <div class="lb-auth-identity" id="lb-auth-identity">
+          <span class="lb-auth-meta" id="lb-auth-summary"></span>
+        </div>
+        <button type="button" id="lb-signout-btn" class="btn btn-tonal btn-compact" hidden>Sign out</button>
+      </div>
+
+      <div class="lb-tablist" role="tablist" aria-label="Leaderboard mode">
+        <button
+          type="button"
+          id="lb-tab-daily"
+          class="lb-tab"
+          role="tab"
+          data-lb-tab="daily"
+          aria-selected="true"
+          tabindex="0"
+        >
+          Today's Daily
+        </button>
+        <button
+          type="button"
+          id="lb-tab-classic"
+          class="lb-tab"
+          role="tab"
+          data-lb-tab="classic"
+          aria-selected="false"
+          tabindex="-1"
+        >
+          Classic All-Time
+        </button>
+      </div>
+
+      <div class="lb-scope-bar" id="lb-scope-bar">
+        <div class="lb-scope-chips" role="group" aria-label="Leaderboard region">
+          <button type="button" id="lb-scope-global" class="lb-scope-chip" data-lb-scope="global" aria-pressed="true">
+            <svg class="globe-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+              <circle cx="12" cy="12" r="9"/>
+              <path d="M3 12h18M12 3a13.5 13.5 0 0 1 0 18M12 3a13.5 13.5 0 0 0 0 18"/>
+            </svg>
+            <span>Global</span>
+          </button>
+          <button type="button" id="lb-scope-country" class="lb-scope-chip" data-lb-scope="country" aria-pressed="false">Country</button>
+        </div>
+        <label class="lb-select-wrap" for="lb-country-select">
+          <span class="lb-select-label">Country:</span>
+          <select id="lb-country-select" class="lb-country-select" aria-label="Filter by country"></select>
+        </label>
+      </div>
+
+      <div class="dialog-content lb-content">
+        <!-- Signed-out prompt -->
+        <div class="lb-state-panel" id="lb-signed-out-panel">
+          <svg class="lb-state-drop" viewBox="354 297.48 316 450.54" fill="currentColor" aria-hidden="true" focusable="false">
+            <path d="M 494.75 307.36 A 20 20 0 0 1 529.25 307.36 L 648.24 510 A 158 158 0 1 1 375.76 510 Z"/>
+          </svg>
+          <h3 class="lb-state-title">Climb the Blood Ranks</h3>
+          <p class="lb-state-copy">
+            Sign in with Google for live rankings, Daily UTC standings, and auto-sync.
+          </p>
+          <div class="lb-state-actions">
+            <button type="button" id="lb-signin-btn" class="btn btn-primary lb-google-btn">
+              <svg class="btn-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+                <path d="M21.35 11.1h-9.17v2.73h6.51c-.33 3.81-3.5 5.44-6.5 5.44C8.36 19.27 5 16.25 5 12c0-4.1 3.2-7.27 7.2-7.27 3.09 0 4.9 1.97 4.9 1.97L19 4.72S16.56 2 12.1 2C6.42 2 2.03 6.8 2.03 12c0 5.05 4.13 10 10.22 10 5.35 0 9.25-3.67 9.25-9.09 0-1.15-.15-1.81-.15-1.81z"/>
+              </svg>
+              <span>Sign in with Google</span>
+            </button>
+            <a
+              id="lb-external-link"
+              class="btn btn-tonal"
+              href="./"
+              target="_blank"
+              rel="noopener noreferrer"
+              hidden
+            >
+              Open in Browser to Sign In
+            </a>
+          </div>
+          <p class="lb-auth-error" id="lb-auth-error" role="alert" hidden></p>
+        </div>
+
+        <!-- Offline / unavailable fallback -->
+        <div class="lb-state-panel" id="lb-unavailable-panel" hidden>
+          <h3 class="lb-state-title">Rankings Offline</h3>
+          <p class="lb-state-copy" id="lb-unavailable-copy">
+            Could not reach the leaderboard service right now. You can keep playing and sharing Story Cards offline.
+          </p>
+        </div>
+
+        <!-- Authenticated leaderboard panel -->
+        <div class="lb-panel" id="lb-list-panel" role="tabpanel" aria-labelledby="lb-tab-daily" hidden>
+          <div class="lb-inline-state" id="lb-loading-state" hidden>
+            <div class="loading-shape loading-shape--sm" aria-hidden="true"></div>
+            <span>Loading rankings…</span>
+          </div>
+          <div class="lb-inline-state" id="lb-empty-state" hidden>
+            <span id="lb-empty-copy">No runs posted yet. Be the first on the board!</span>
+          </div>
+          <ol class="lb-list" id="lb-list" aria-label="Top players"></ol>
+          <div class="lb-user-pin" id="lb-user-pin" hidden></div>
+        </div>
+      </div>
+
+      <p class="lb-status-msg" id="lb-status-msg" role="status" aria-live="polite" hidden></p>
+
+      <div class="dialog-footer dialog-footer--split">
+        <button type="button" id="lb-share-btn" class="btn btn-tonal">
+          <svg class="btn-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+            <path d="M18 16.08c-.76 0-1.44.3-1.96.77L8.91 12.7c.05-.23.09-.46.09-.7s-.04-.47-.09-.7l7.05-4.11c.54.5 1.25.81 2.04.81 1.66 0 3-1.34 3-3s-1.34-3-3-3-3 1.34-3 3c0 .24.04.47.09.7L8.04 9.81C7.5 9.31 6.79 9 6 9c-1.66 0-3 1.34-3 3s1.34 3 3 3c.79 0 1.5-.31 2.04-.81l7.12 4.16c-.05.21-.08.43-.08.65 0 1.61 1.31 2.92 2.92 2.92s2.92-1.31 2.92-2.92-1.31-2.92-2.92-2.92z"/>
+          </svg>
+          <span>Share Card</span>
+        </button>
+        <button type="button" id="lb-post-btn" class="btn btn-primary" hidden>Sync Score Now</button>
+      </div>
+    </div>
+  </dialog>
+
+  <!-- Native modal dialog: Spotify Wrapped-style 9:16 Story Share Card Studio -->
+  <dialog id="story-dialog" class="m3-dialog m3-dialog--story" closedby="any" aria-labelledby="story-dialog-title">
+    <div class="dialog-shell">
+      <div class="dialog-header">
+        <h2 id="story-dialog-title" class="dialog-title">Story Card</h2>
+        <button type="button" id="story-close-btn" class="ghost-icon-btn" aria-label="Close story card">
+          <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+            <path d="M19 6.41L17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z"/>
+          </svg>
+        </button>
+      </div>
+
+      <div class="story-controls">
+        <div class="segmented-group segmented-group--2" role="radiogroup" aria-label="Story card theme">
+          <button type="button" class="segmented-btn" role="radio" data-story-theme="dark" aria-checked="true">
+            Dark Blood
+          </button>
+          <button type="button" class="segmented-btn" role="radio" data-story-theme="light" aria-checked="false">
+            Light Blood
+          </button>
+        </div>
+      </div>
+
+      <div class="dialog-content story-content">
+        <div class="story-stage">
+          <canvas
+            id="story-preview-canvas"
+            class="story-canvas"
+            width="1080"
+            height="1920"
+            aria-label="Preview of your 9:16 Blood 2048 story card"
+          ></canvas>
+        </div>
+        <p class="story-meta-line" id="story-meta-line">1080×1920 PNG · Ready to share</p>
+      </div>
+
+      <div class="dialog-footer dialog-footer--story">
+        <button type="button" id="story-copy-text-btn" class="btn btn-tonal btn-copy" data-copied="false">
+          <svg class="btn-icon copy-icon--default" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+            <path d="M16 1H4c-1.1 0-2 .9-2 2v14h2V3h12V1zm3 4H8c-1.1 0-2 .9-2 2v14c0 1.1.9 2 2 2h11c1.1 0 2-.9 2-2V7c0-1.1-.9-2-2-2zm0 16H8V7h11v14z"/>
+          </svg>
+          <svg class="btn-icon copy-icon--done" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+            <path d="M9 16.17 4.83 12l-1.42 1.41L9 19 21 7l-1.41-1.41z"/>
+          </svg>
+          <span class="story-copy-label">Copy Text</span>
+        </button>
+        <button type="button" id="story-share-btn" class="btn btn-tonal">
+          <svg class="btn-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+            <path d="M18 16.08c-.76 0-1.44.3-1.96.77L8.91 12.7c.05-.23.09-.46.09-.7s-.04-.47-.09-.7l7.05-4.11c.54.5 1.25.81 2.04.81 1.66 0 3-1.34 3-3s-1.34-3-3-3-3 1.34-3 3c0 .24.04.47.09.7L8.04 9.81C7.5 9.31 6.79 9 6 9c-1.66 0-3 1.34-3 3s1.34 3 3 3c.79 0 1.5-.31 2.04-.81l7.12 4.16c-.05.21-.08.43-.08.65 0 1.61 1.31 2.92 2.92 2.92s2.92-1.31 2.92-2.92-1.31-2.92-2.92-2.92z"/>
+          </svg>
+          <span id="story-share-label">Share to Story</span>
+        </button>
+        <button type="button" id="story-download-btn" class="btn btn-primary">
+          <svg class="btn-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+            <path d="M19 9h-4V3H9v6H5l7 7 7-7zM5 18v2h14v-2H5z"/>
+          </svg>
+          <span id="story-download-label">Download PNG</span>
+        </button>
+      </div>
+    </div>
+  </dialog>
+
+  <script type="module" src="./app.js"></script>
+</body>
+</html>

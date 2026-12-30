@@ -1,0 +1,107 @@
+{
+  "entities": {
+    "LeaderboardRun": {
+      "title": "Leaderboard Run",
+      "description": "A player's best Classic or Daily Blood 2048 run published to the global and country leaderboards.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "description": "Firebase Auth UID of the player who owns this run.",
+          "maxLength": 128
+        },
+        "displayName": {
+          "type": "string",
+          "description": "Public player display name shown on the leaderboard (non-whitespace).",
+          "maxLength": 40
+        },
+        "photoURL": {
+          "type": "string",
+          "description": "Optional HTTPS avatar URL from Google Sign-In (empty string if none; no whitespace).",
+          "maxLength": 512
+        },
+        "country": {
+          "type": "string",
+          "description": "Two-letter uppercase ISO-3166-1 alpha-2 country code (or 'GL' for Global); mutable on update.",
+          "pattern": "^[A-Z]{2}$",
+          "maxLength": 2
+        },
+        "mode": {
+          "type": "string",
+          "description": "Game mode: 'classic' or 'daily'.",
+          "pattern": "^(classic|daily)$"
+        },
+        "dayKey": {
+          "type": "string",
+          "description": "Today's UTC date key 'YYYY-MM-DD' for daily runs, or empty string for classic runs.",
+          "maxLength": 10
+        },
+        "score": {
+          "type": "number",
+          "description": "Best score achieved in this mode/day (integer 0..3932156, consistent with moves and peakTile)."
+        },
+        "peakTile": {
+          "type": "number",
+          "description": "Highest tile forged in the run (power of 2 integer in 2..131072, present in board)."
+        },
+        "moves": {
+          "type": "number",
+          "description": "Total committed moves in the run (integer 0..200000)."
+        },
+        "maxStreak": {
+          "type": "number",
+          "description": "Longest consecutive merge streak in the run (integer 0..5000, <= moves)."
+        },
+        "undos": {
+          "type": "number",
+          "description": "Total undo actions used in the run (integer 0..200000; 0 with 0 hints qualifies for PURE)."
+        },
+        "hints": {
+          "type": "number",
+          "description": "Total Smart Hint actions used in the run (integer 0..200000; 0 with 0 undos qualifies for PURE)."
+        },
+        "board": {
+          "type": "array",
+          "description": "16-element row-major integer snapshot of the 4x4 board (each cell 0 or power of 2 in 2..131072, <= peakTile, sum in 4..4*moves+8)."
+        },
+        "archetype": {
+          "type": "string",
+          "description": "Playstyle title computed from run stats (non-whitespace, e.g. 'ARTERIAL ARCHITECT').",
+          "maxLength": 40
+        },
+        "createdAt": {
+          "type": "string",
+          "description": "Firestore server timestamp (== request.time on create, immutable)."
+        },
+        "updatedAt": {
+          "type": "string",
+          "description": "Firestore server timestamp (== request.time on create and update)."
+        }
+      },
+      "required": [
+        "ownerId",
+        "displayName",
+        "photoURL",
+        "country",
+        "mode",
+        "dayKey",
+        "score",
+        "peakTile",
+        "moves",
+        "maxStreak",
+        "undos",
+        "hints",
+        "board",
+        "archetype",
+        "createdAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/runs/{runId}": {
+      "schema": "LeaderboardRun",
+      "description": "Global and country Classic and Daily Blood 2048 leaderboard entries (doc ID: '{uid}_classic' or '{uid}_daily_{YYYY-MM-DD}')."
+    }
+  }
+}

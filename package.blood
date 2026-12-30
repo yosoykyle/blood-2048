@@ -1,0 +1,11 @@
+Package {
+    name: "blood_2048"
+    version: "0.1.0"
+    src: "src"
+    entry: "blood_2048.game_root"
+    caps: []
+    test_caps: []
+    ffi: Ffi {
+        symbols: ["game_*"]
+    }
+}

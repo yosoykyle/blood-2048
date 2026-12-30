@@ -1,0 +1,7 @@
+{
+  "projectId": "your-gcp-project-id",
+  "appId": "1:000000000000:web:0000000000000000000000",
+  "apiKey": "YOUR_FIREBASE_WEB_API_KEY",
+  "authDomain": "your-gcp-project-id.firebaseapp.com",
+  "firestoreDatabaseId": "blood-2048-db"
+}
