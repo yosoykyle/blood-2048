@@ -85,7 +85,19 @@ The game, Daily mode, Smart Hint, Achievements, and Story Cards all work locally
 
 ---
 
+## Built With Google Antigravity
+
+This project was built end-to-end using **[Google Antigravity (AGY)](https://antigravity.google)** in **Swarm mode (`/swarm`)**:
+
+- **Workflow Mode**: **Swarm (`/swarm`)** — parallel multi-agent orchestration where a coordinator splits work across specialized workers collaborating over a shared message board (Blood WASM engine, procedural Web Audio, Material 3 Expressive motion research, UI design, Impeccable critique/redesign, adversarial security audit, and independent Playwright verification).
+- **Models Used**:
+  - **Coordinator**: **Gemini Neon (Medium)** (`gemini-4-neon-medium`)
+  - **Swarm Workers**: **Gemini Helium (High)** (`gemini-helium-high`) — with **Gemini Neon (Medium)** temporarily stepping in during the security & UX hardening wave when Helium hit its quota limit, before returning to **Gemini Helium (High)** for the final Impeccable redesign and auto-sync pass.
+
+---
+
 ## Links & Credits
 - **Play Live**: [blood-2048.cloud.run](https://blood-2048.cloud.run)
 - **Blood Programming Language**: [blood-lang.org](https://blood-lang.org/) · [github.com/anomalyco/blood](https://github.com/anomalyco/blood)
+- **Built With**: [Google Antigravity (AGY)](https://antigravity.google)
 - **License**: [MIT](./LICENSE)
